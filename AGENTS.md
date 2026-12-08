@@ -1,6 +1,6 @@
-# Oil Find（个人优化分支 `custom/optimize`）
+# Oil Find Turbo（独立维护版，默认分支 `main`）
 
-macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。核心架构、AI 话题与冷启动实测见 `docs/ARCHITECTURE.md`、`docs/AI_TOPICS.md` 与 `docs/LOAD_PERFORMANCE.md`。
+macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。基于 `oil-oil/oil-find`（MIT）演进，并参考 `joshua-wu/MacEverything` 的扩展过滤、搜索高亮/补全与本地 MCP 架构。核心架构、AI 话题与冷启动实测见 `docs/ARCHITECTURE.md`、`docs/AI_TOPICS.md` 与 `docs/LOAD_PERFORMANCE.md`。
 
 ## 目录
 

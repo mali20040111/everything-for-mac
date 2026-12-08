@@ -1,41 +1,49 @@
-# Oil Find Turbo — Performance & Workflow Fork of Oil Find
+# Oil Find Turbo — Ultra-Fast Native macOS File & AI Topic Search (`v1.0.0`)
 
 <p align="center">
-  <img src="./assets/readme/hero.en.svg" width="100%" alt="Oil Find: Everything, for the Mac. Press ⇧⌘F and results appear as you type.">
+  <img src="./assets/readme/hero.en.svg" width="100%" alt="Oil Find Turbo: Everything, for the Mac. Press ⇧⌘F and results appear as you type.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>Download Release</b></a>
+  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>Download v1.0.0</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
-  <a href="#upstream-vs-this-fork">What's Different</a>
+  <a href="#inspirations--what-makes-oil-find-turbo-different">References &amp; Advantages</a>
   &nbsp;·&nbsp;
   <a href="#benchmarks">Benchmarks</a>
   &nbsp;·&nbsp;
   <a href="#download--build">Install</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/oil-oil/oil-find">Upstream</a>
 </p>
 
-> **Upstream Attribution & License**
-> This repository is a personal fork (`custom/optimize`) of [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang**, distributed under the original **MIT License** (see [`LICENSE`](./LICENSE)).
-> It is built strictly from the open-source codebase, adding low-level C/NEON/O(N) search optimizations, a built-in hybrid preview pane, frecency ranking, developer shortcuts, expanded index scopes, and additional local AI conversation importers. The `main` branch stays clean for tracking upstream.
+> **Open-Source Attribution, References & License**
+> **Oil Find Turbo** is an independent, open-source macOS project distributed under the **MIT License** (see [`LICENSE`](./LICENSE)).
+> It stands on the shoulders of **two outstanding open-source projects**:
+> 1. [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang** (MIT License) — primary codebase foundation (compact Structure-of-Arrays index, `getattrlistbulk` scanning, FSEvents incremental updater, AppKit shell, and initial AI Topics framework).
+> 2. [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) — architectural & UX inspiration for Everything-style extended filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), real-time search syntax highlighting + inline Ghost autocomplete, `F_NOCACHE` index persistence, `__builtin_prefetch` candidate prefetching, and local Unix Socket IPC + built-in MCP Server integration.
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find optimized fork search panel with live search results on the left and syntax-highlighted Preview Pane on the right">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find Turbo v1.0.0 search panel with syntax highlighting, Turbo accent bar selection, 3-zone balanced footer, and built-in Preview Pane">
 </picture>
 </p>
 
-Oil Find is a native macOS file and local AI conversation search tool inspired by Everything on Windows: it maintains a compact in-memory Structure-of-Arrays (SoA) index directly on disk without relying on Spotlight. Press `⇧⌘F` to bring up the panel, see results on every keystroke, and track filesystem changes live via FSEvents.
+Oil Find Turbo is a native macOS (Apple Silicon, macOS 14+) file and local AI conversation search tool inspired by Everything on Windows: it maintains a compact in-memory Structure-of-Arrays (SoA) index (~47 bytes/entry) directly on disk without relying on Spotlight. Press `⇧⌘F` to summon the panel, see results on every keystroke, preview files & AI conversations side by side, and expose your local index safely to AI agents via built-in MCP.
 
 ---
 
-## Upstream vs. This Fork
+## Inspirations & What Makes Oil Find Turbo Different
 
-| Area | Upstream Open-Source (`oil-oil/oil-find`) | This Fork (`custom/optimize`) |
+### Why Combine Ideas from Both Repositories?
+| Reference Repository | What We Adopted / Built Upon | What Oil Find Turbo Improves Further |
+| --- | --- | --- |
+| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | Compact SoA memory layout (~47 B/entry), `getattrlistbulk` scanner, APFS dual-device & FSEvents live updater, native AppKit speed | **2×–14× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **25×–28× faster** cold-start Pinyin first-search (compiled 20,992-Han table), redesigned Turbo UI (recessed search well, accent selection bar, balanced 3-zone footer), lazy Preview Pane (`⌘P`), Frecency ranking, `⌘T`/`⌘E`/`⌘D` shortcuts, 4 additional AI platforms (Antigravity, Harness, Cursor, OpenCode), and Codex/Antigravity bug fixes |
+| [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | Everything-style extended filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), real-time syntax highlighting & Ghost autocomplete, `F_NOCACHE` writes, `__builtin_prefetch`, local Unix Socket IPC + built-in MCP server | Keeps **~47 B/entry RAM** (~17 MB for 359K files) instead of GB-scale in-memory Trigram inverted indices; keeps **single-file atomic persistence** (`UUID` + `O_EXCL` + vectorized integrity check) instead of complex multi-file WAL; adds **one-click MCP client setup** in Settings (Claude Code, Claude Desktop, Codex, Antigravity, Cursor, OpenCode) plus **AI Topics MCP tools** (`search_ai_topics`, `read_ai_topic`) |
+
+### Side-by-Side Feature Matrix
+
+| Area | Upstream `oil-oil/oil-find` | **Oil Find Turbo (`v1.0.0`)** |
 | --- | --- | --- |
 | Search & Hash Engine | 16B NEON scan + comparison sort + FNV-1a hash | **64B unrolled NEON + single-pass fused C scan/score + O(N) bucket sort + `ScratchPool` + SWAR/SplitMix64 prefetched hash + compiled Pinyin table** (**2×–14× faster** hot queries, **25×–28× faster** cold Pinyin first-search, same ~47 B/entry RAM) |
 | Persistence & Cold Load | Mapped read + `memcpy`; PID temp file; runtime Pinyin init | **Direct read into mutable columns, `F_NOCACHE` writes, UUID `O_EXCL` atomic saves, vectorized index validation**, zero-init search path |
@@ -47,7 +55,8 @@ Oil Find is a native macOS file and local AI conversation search tool inspired b
 | Local AI Topics | Claude Code, Codex, WorkBuddy | **Adds Antigravity, DeepSeek Harness, Cursor & OpenCode**, plus **platform group view** (single/double-click to browse), **strict presence visibility** (uninstalled tools stay hidden), archived topic search, Pinyin matching, `dm:` filtering, and subagent/deletion fixes |
 | Built-in Local MCP | None | **Bundled `oilfind-mcp` stdio server** over owner-only (`0600`) Unix Domain Socket exposing `search_files`, `recent_files`, `index_status`, `search_ai_topics`, `read_ai_topic` + one-click client setup in Settings |
 | Index Scope | 4 standard scope toggles | **Adds one-click "Everything Full-Disk Mode"** plus toggles for `CoreServices/Applications`, Trash/Caches, and mounted `.dmg` images; improved Unicode folding & symlink `.app` handling |
-| Updates & Local Install | Daily upstream update checks | **Upstream auto-update check disabled** to avoid overwriting local builds; `scripts/install.sh` **auto-cleans `build/` and LaunchServices duplicates** |
+| Visual Identity & Layout | Minimal popover chrome; right-packed footer | **Distinctive Turbo UI**: top accent rim, recessed search capsule with `TURBO` badge, pill filter/sort chips, 3pt left accent bar on selected rows, and a **3-zone balanced FooterBar** (live status dot left, centered keycaps, divided utilities right) |
+| Updates & Local Install | Daily upstream update checks | **Upstream auto-update check disabled** to avoid overwriting local builds; `scripts/install.sh` **cleans destination bundles before `ditto` (preserving strict code signatures) and auto-cleans `build/` & LaunchServices duplicates** |
 
 ---
 
@@ -197,5 +206,6 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [docs/AI_TOPICS.md](./docs/A
 ## License & Credits
 
 - Licensed under the [**MIT License**](./LICENSE) (`Copyright (c) 2026 Lin Zhihuang`).
-- **Upstream Author**: Huge thanks to **Lin Zhihuang ([@oil-oil](https://github.com/oil-oil))** for creating and open-sourcing [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find).
-- **Fork Maintainer & Co-author**: Maintained and optimized by **Betsy ([@mali20040111](https://github.com/mali20040111))** together with **Antigravity**.
+- **Primary Upstream Foundation**: Huge thanks to **Lin Zhihuang ([@oil-oil](https://github.com/oil-oil))** for creating and open-sourcing [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find).
+- **Feature & Architecture Reference**: Thanks to **[@joshua-wu](https://github.com/joshua-wu)** for [**MacEverything**](https://github.com/joshua-wu/MacEverything), which inspired our extended Everything filters, syntax highlighting/Ghost autocomplete, `F_NOCACHE`/prefetch tuning, and built-in local MCP integration.
+- **Maintainer & Co-author**: Built and maintained by **Betsy ([@mali20040111](https://github.com/mali20040111))** together with **Antigravity**.

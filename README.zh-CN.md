@@ -1,41 +1,49 @@
-# Oil Find Turbo — Oil Find 性能优化与功能增强版
+# Oil Find Turbo — 面向 Apple 芯片的极速 macOS 文件与 AI 话题搜索工具（`v1.0.0`）
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Oil Find：苹果版的 Everything。按 ⇧⌘F，输入即出结果。">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Oil Find Turbo：苹果版的 Everything。按 ⇧⌘F，输入即出结果。">
 </p>
 
 <p align="center">
-  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>下载 Release</b></a>
+  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>下载 v1.0.0</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
-  <a href="#与原版的区别一览">与原版的区别</a>
+  <a href="#参考项目核心改动与优势">参考项目与优势</a>
   &nbsp;·&nbsp;
   <a href="#实测性能对比">性能对比</a>
   &nbsp;·&nbsp;
   <a href="#下载安装与从源码构建">构建安装</a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/oil-oil/oil-find">原版仓库</a>
 </p>
 
-> **开源声明与致谢**
-> 本项目是基于原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)（MIT 许可证，见 [`LICENSE`](./LICENSE)）的个人优化分支（`custom/optimize`）。
-> 本仓库只包含**纯开源免费版**代码，重点做了**搜索引擎底层提速、内置混合预览窗格、Frecency 常用度排序、开发者快捷动作、全盘索引扩展与更多 AI 工具对话检索**；同时保留了干净的 `main` 分支用于对照与同步上游。
+> **开源声明、参考仓库与致谢**
+> **Oil Find Turbo** 是基于 **MIT 许可证**（见 [`LICENSE`](./LICENSE)）独立维护与发布的开源 macOS 应用。
+> 本项目深度吸收并融合了**两个优秀开源仓库**的精华，同时针对底层性能、内存占用、界面体验与本地 AI 工作流进行了全面重构：
+> 1. [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)（原作者 **Lin Zhihuang**，MIT 许可证）—— **核心代码底座**：极紧凑的 SoA 内存索引布局（~47 字节/条目）、`getattrlistbulk` 批量目录扫描、APFS 双设备与 FSEvents 实时增量同步、原生 AppKit 面板及 AI 话题基础框架。
+> 2. [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) —— **功能与架构参考**：借鉴了 Everything 风格扩展过滤器（`depth:`、`len:`、`parent:`、`ww:`/`wholeword:`、`wfn:`/`wholefilename:`）、搜索框实时语法高亮与 Ghost 灰字补全、`F_NOCACHE` 索引持久化、候选循环 `__builtin_prefetch` 软件预取，以及本地 Unix Socket IPC + 内置 MCP Server 思路。
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-zh-dark.png">
-  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find 优化版搜索面板：左侧实时搜索结果，右侧为带语法高亮的内置混合预览窗格">
+  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find Turbo v1.0.0 搜索面板：内嵌圆角搜索框与语法高亮、Turbo 蓝色竖条选中态、三段式均衡底部栏与右侧内置预览窗格">
 </picture>
 </p>
 
-Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类似 Windows 上的 Everything：直接在内存中维护紧凑的 SoA 文件名索引，不依赖 Spotlight。按 `⇧⌘F` 唤起搜索面板，输入即出结果，并通过 FSEvents 实时增量同步文件变动。
+Oil Find Turbo 是专为 Apple Silicon（macOS 14+）打造的原生文件与本地 AI 对话搜索工具，思路类似 Windows 上的 Everything：直接在内存中维护超低占用的 SoA 文件名索引，不依赖 Spotlight。按 `⇧⌘F` 秒级唤起，输入即出结果，右侧实时预览代码/图片/PDF/AI 对话，并内置本地 MCP 服务让外部 AI Agent 直接检索你的文件与历史对话。
 
 ---
 
-## 与原版的区别一览
+## 参考项目、核心改动与优势
 
-| 维度 | 原版免费开源（`oil-oil/oil-find`） | 本 Fork 优化版（`custom/optimize`） |
+### 为什么融合两个仓库，我们又做对了什么？
+| 参考仓库 | 吸收与继承的部分 | Oil Find Turbo 进一步做出的超越与优势 |
+| --- | --- | --- |
+| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | 超紧凑 SoA 内存结构（~47 B/条目）、`getattrlistbulk` 高速扫描、FSEvents 增量同步与零依赖纯系统框架 | **热查询提速 2×–14×**（64B NEON + C 层单遍融合打分 + O(N) 桶排序 + SWAR/SplitMix64 哈希）、**冷启动拼音首查提速 25×–28×**（编译期 20,992 汉字静态表）、全新 **Turbo 视觉设计**（内嵌搜索框、`TURBO` 徽标、左侧蓝色选中竖条、三段式均衡底部栏）、懒加载右侧预览窗格（`⌘P`）、Frecency 常用度置顶、`⌘T`/`⌘E`/`⌘D` 开发者动作、新增 4 个 AI 平台（Antigravity/Harness/Cursor/OpenCode）及多项真实 Bug 修复 |
+| [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | `depth:`/`len:`/`parent:`/`ww:`/`wfn:` 扩展语法、实时语法高亮与 Ghost 补全、`F_NOCACHE` 落盘、`__builtin_prefetch` 预取、本地 Unix Socket + MCP Server | **拒绝引入 GB 级内存 Trigram 倒排索引**，坚持 **~47 字节/条目**（36 万文件仅 ~17 MB 内存）；保持**单文件原子持久化**（`UUID` + `O_EXCL` + 向量化校验）而非复杂多文件 WAL；内置 `oilfind-mcp` 不仅支持文件检索，还额外提供 **AI 话题检索/阅读工具**与**设置页一键客户端配置**（自动仅显示本机已装客户端） |
+
+### 与原版 `oil-oil/oil-find` 详细对比
+
+| 维度 | 原版免费开源（`oil-oil/oil-find`） | **Oil Find Turbo（`v1.0.0`）** |
 | --- | --- | --- |
 | 核心搜索引擎 | ARM64 NEON 16B 扫描 + 分块比较排序 + FNV-1a 哈希 | **NEON 64B 展开 + 单遍融合打分 + O(N) 桶排序 + 缓冲池复用 + SWAR/SplitMix64 预取哈希 + 静态拼音表**（热查询提速 **2×–14×**，冷启动拼音首查提速 **25×–28×**，内存仍 ~47 B/条目） |
 | 持久化与冷启动 | mmap 映射拷贝；PID 临时文件；运行时生成拼音表 | **直读入可变列缓冲、`F_NOCACHE` 落盘、UUID `O_EXCL` 原子替换、向量化完整性校验**，搜索路径零拼音初始化 |
@@ -47,7 +55,8 @@ Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类
 | 本地 AI 话题来源 | Claude Code、Codex、WorkBuddy | **新增 Antigravity、DeepSeek Harness、Cursor、OpenCode**；支持**按平台分组浏览**（单击/双击直达）、**未安装来源严格隐藏**、归档话题、拼音标题、`dm:` 日期过滤，并修复 Codex 删后复活与 Antigravity 子代理误导入 |
 | 内置本地 MCP 服务 | 无 | **内置 `oilfind-mcp` 标准 MCP 服务**（经 `0600` 本地 Unix Socket 暴露 5 个文件与 AI 话题工具）+ 设置页一键配置（自动仅显示本机已装客户端） |
 | 索引覆盖范围 | 4 个常规范围开关 | **新增「Everything 全盘模式」一键开关**，及 `CoreServices/Applications`、废纸篓/缓存、挂载 `.dmg` 镜像开关；完善 Unicode 折叠与符号链接 `.app` 识别 |
-| 更新与本地构建 | 每日自动检查官方更新 | **禁用官方自动更新**避免覆盖魔改；`scripts/install.sh` 覆盖安装后**自动清理 `build/` 与 LaunchServices 残留** |
+| 界面视觉与布局 | 极简白板样式；底部快捷键全部挤在右侧 | **全新 Turbo 视觉语言**：顶部强调边线、内嵌圆角搜索框与 `TURBO` 徽标、胶囊式筛选/排序按钮、结果行 3pt 左侧蓝色强调竖条，以及**三段式均衡底部栏**（左侧状态指示点、中间居中键帽、右侧分隔工具区） |
+| 更新与本地构建 | 每日自动检查官方更新 | **禁用官方自动更新**避免覆盖本地版本；`scripts/install.sh` 覆盖安装前**先清理旧包确保严格代码签名通过**，并自动清理 `build/` 与 LaunchServices 残留 |
 
 ---
 
@@ -198,6 +207,7 @@ scripts/install.sh     # 编译 Release、覆盖安装到 /Applications/Oil Find
 
 ## 许可证与致谢
 
-- 本仓库沿用原项目的 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Lin Zhihuang`）。
-- **上游原作者**：感谢 **Lin Zhihuang（[@oil-oil](https://github.com/oil-oil)）** 开源了架构极度克制、设计出色的 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)。
-- **本 Fork 维护与协作者**：由 **Betsy（[@mali20040111](https://github.com/mali20040111)）** 与 **Antigravity** 共同完成性能优化、功能扩展与维护。
+- 本仓库沿用 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Lin Zhihuang`）。
+- **核心代码底座**：感谢 **Lin Zhihuang（[@oil-oil](https://github.com/oil-oil)）** 开源了架构极度克制、设计出色的 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)。
+- **功能与架构参考**：感谢 **[@joshua-wu](https://github.com/joshua-wu)** 开源的 [**MacEverything**](https://github.com/joshua-wu/MacEverything)，为本项目的 Everything 扩展过滤语法、搜索框语法高亮/Ghost 补全、`F_NOCACHE`/预取调优以及内置本地 MCP Server 提供了关键灵感。
+- **项目维护与协作者**：由 **Betsy（[@mali20040111](https://github.com/mali20040111)）** 与 **Antigravity** 共同完成重构、性能优化、视觉升级与维护。

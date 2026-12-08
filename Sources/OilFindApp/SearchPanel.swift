@@ -10,10 +10,10 @@ final class PanelSurface: FlippedView {
         wantsLayer = true; layer?.cornerRadius = Theme.corner; layer?.cornerCurve = .continuous; layer?.masksToBounds = true
         if !snapshot {
             effect.material = .popover; effect.blendingMode = .behindWindow; effect.state = .active
-            let mask = NSImage(size: NSSize(width: 46, height: 46), flipped: false) { rect in
-                NSColor.black.setFill(); NSBezierPath(roundedRect: rect, xRadius: 22, yRadius: 22).fill(); return true
+            let mask = NSImage(size: NSSize(width: 40, height: 40), flipped: false) { rect in
+                NSColor.black.setFill(); NSBezierPath(roundedRect: rect, xRadius: Theme.corner, yRadius: Theme.corner).fill(); return true
             }
-            mask.capInsets = NSEdgeInsets(top: 22, left: 22, bottom: 22, right: 22)
+            mask.capInsets = NSEdgeInsets(top: Theme.corner, left: Theme.corner, bottom: Theme.corner, right: Theme.corner)
             mask.resizingMode = .stretch; effect.maskImage = mask
             addSubview(effect)
         }
@@ -33,14 +33,27 @@ private final class SurfaceTint: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         let dark = Theme.dark(self)
-        let path = NSBezierPath(roundedRect: bounds, xRadius: 22, yRadius: 22)
+        let r = Theme.corner
+        let path = NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r)
         if snapshot {
-            NSColor(srgbRed: dark ? 35/255 : 244/255, green: dark ? 35/255 : 244/255, blue: dark ? 38/255 : 246/255, alpha: 1).setFill(); path.fill()
+            NSColor(srgbRed: dark ? 28/255 : 246/255, green: dark ? 30/255 : 247/255, blue: dark ? 36/255 : 251/255, alpha: 1).setFill(); path.fill()
         }
-        (dark ? NSColor.black.withAlphaComponent(0.18) : NSColor.white.withAlphaComponent(0.30)).setFill(); path.fill()
+        (dark ? NSColor(srgbRed: 0.06, green: 0.07, blue: 0.11, alpha: 0.28) : NSColor(srgbRed: 0.98, green: 0.99, blue: 1.0, alpha: 0.36)).setFill(); path.fill()
+
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        // Subtle architectural header and footer chrome bands (non-flipped coords: top is maxY, bottom is 0).
+        let bandColor = dark ? NSColor.white.withAlphaComponent(0.025) : NSColor.black.withAlphaComponent(0.022)
+        bandColor.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: Theme.footerHeight).fill()
+        // Subtle Turbo accent highlight along the top edge.
+        Theme.turboAccent(self).withAlphaComponent(dark ? 0.45 : 0.32).setFill()
+        NSRect(x: 0, y: bounds.height - 2, width: bounds.width, height: 2).fill()
+        NSGraphicsContext.restoreGraphicsState()
+
         let pixel = Theme.pixel(self)
-        (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).setStroke()
-        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: pixel / 2, dy: pixel / 2), xRadius: 22 - pixel / 2, yRadius: 22 - pixel / 2)
+        (dark ? NSColor.white.withAlphaComponent(0.15) : NSColor.black.withAlphaComponent(0.10)).setStroke()
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: pixel / 2, dy: pixel / 2), xRadius: r - pixel / 2, yRadius: r - pixel / 2)
         border.lineWidth = pixel; border.stroke()
     }
 }

@@ -219,9 +219,48 @@ private final class PassiveProgressIndicator: NSProgressIndicator {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+private final class SearchWellView: FlippedView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = Theme.dark(self)
+        let px = Theme.pixel(self)
+        let fill = dark ? NSColor.white.withAlphaComponent(0.06) : NSColor.white.withAlphaComponent(0.72)
+        fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        Theme.turboAccent(self).withAlphaComponent(dark ? 0.34 : 0.26).setStroke()
+        let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: px / 2, dy: px / 2), xRadius: 12 - px / 2, yRadius: 12 - px / 2)
+        ring.lineWidth = px
+        ring.stroke()
+    }
+}
+
+private final class TurboBadgeView: FlippedView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = Theme.dark(self)
+        let accent = Theme.turboAccent(self)
+        accent.withAlphaComponent(dark ? 0.22 : 0.12).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        let px = Theme.pixel(self)
+        accent.withAlphaComponent(dark ? 0.42 : 0.28).setStroke()
+        let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: px / 2, dy: px / 2), xRadius: 6 - px / 2, yRadius: 6 - px / 2)
+        ring.lineWidth = px
+        ring.stroke()
+        let text = "TURBO" as NSString
+        let font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: accent, .kern: 0.7]
+        let size = text.size(withAttributes: attrs)
+        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+}
+
 final class SearchField: FlippedView, NSTextFieldDelegate {
     let input = NSTextField()
     let editor = SearchEditor()
+    private let searchWell = SearchWellView(frame: .zero)
+    private let turboBadge = TurboBadgeView(frame: .zero)
     private let ghostOverlay = GhostOverlayView(frame: .zero)
     private let glass = NSImageView()
     private let recent = NSButton()
@@ -254,9 +293,9 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
     }
     override init(frame: NSRect) {
         super.init(frame: frame)
-        glass.image = Theme.symbol("magnifyingglass", size: 19, weight: .medium)
-        glass.contentTintColor = .secondaryLabelColor
-        input.font = .systemFont(ofSize: 21); input.textColor = .labelColor
+        glass.image = Theme.symbol("magnifyingglass", size: 18, weight: .semibold)
+        glass.contentTintColor = Theme.turboAccent(self)
+        input.font = .systemFont(ofSize: 20); input.textColor = .labelColor
         input.allowsEditingTextAttributes = false
         input.isBordered = false; input.drawsBackground = false; input.focusRingType = .none
         input.cell?.isScrollable = true; input.cell?.usesSingleLineMode = true
@@ -279,10 +318,15 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         clear.contentTintColor = .tertiaryLabelColor; clear.target = self; clear.action = #selector(clearText)
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
         [clear, progress].forEach { $0.wantsLayer = true; $0.alphaValue = 0 }
-        [glass, input, ghostOverlay, recent, clear, progress].forEach(addSubview)
+        turboBadge.wantsLayer = true
+        [searchWell, glass, input, ghostOverlay, turboBadge, recent, clear, progress].forEach(addSubview)
         updateAccessory()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        glass.contentTintColor = Theme.turboAccent(self)
+    }
     func localize() {
         input.placeholderAttributedString = NSAttributedString(string: placeholder ?? L10n.text("placeholder"), attributes: [.font: input.font!, .foregroundColor: NSColor.placeholderTextColor])
         recent.toolTip = L10n.text("search.recentQueries")
@@ -290,10 +334,15 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
     }
     override func layout() {
         super.layout()
-        glass.frame = NSRect(x: 24, y: (bounds.height - 22) / 2, width: 22, height: 22)
-        input.frame = NSRect(x: 58, y: (bounds.height - 29) / 2, width: max(0, bounds.width - (hasRecentQueries ? 140 : 112)), height: 29)
+        searchWell.frame = NSRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: bounds.height - 20)
+        glass.frame = NSRect(x: 27, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        let trailingReserve: CGFloat = hasRecentQueries ? 148 : 118
+        input.frame = NSRect(x: 56, y: (bounds.height - 28) / 2, width: max(0, bounds.width - 56 - trailingReserve), height: 28)
         ghostOverlay.frame = input.frame
-        recent.frame = NSRect(x: bounds.width - 72, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        let badgeW: CGFloat = 48, badgeH: CGFloat = 18
+        let badgeX = hasRecentQueries ? bounds.width - 80 - badgeW : bounds.width - 28 - badgeW
+        turboBadge.frame = NSRect(x: badgeX, y: (bounds.height - badgeH) / 2, width: badgeW, height: badgeH)
+        recent.frame = NSRect(x: bounds.width - 70, y: (bounds.height - 16) / 2, width: 16, height: 16)
         clear.frame = NSRect(x: bounds.width - 44, y: (bounds.height - 16) / 2, width: 16, height: 16)
         progress.frame = NSRect(x: bounds.width - 44, y: (bounds.height - 16) / 2, width: 16, height: 16)
         updateGhostOverlay()
@@ -387,6 +436,7 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
     }
     private func updateAccessory() {
         let showClear = !indexing && !text.isEmpty
+        turboBadge.isHidden = indexing || !text.isEmpty
         if clearVisible != showClear { clearVisible = showClear; accessory(clear, visible: showClear) }
         clear.isEnabled = showClear
         if progressVisible != indexing {

@@ -115,7 +115,8 @@ final class ResultCell: NSTableCellView {
         pathLabel.attributedStringValue = highlighted(item.detail, font: pathLabel.font!, color: .secondaryLabelColor)
         dateLabel.stringValue = item.modified == Date.distantPast ? "" : Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
         sizeLabel.stringValue = item.location; sizeLabel.lineBreakMode = .byTruncatingMiddle
-        sizeLabel.textColor = item.isFolder ? .controlAccentColor : .tertiaryLabelColor
+        sizeLabel.font = item.isFolder ? .systemFont(ofSize: 11.5, weight: .medium) : .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        sizeLabel.textColor = item.isFolder ? Theme.turboAccent(self) : .tertiaryLabelColor
         icon.image = item.icon; toolTip = item.location + "\n" + item.detail; needsLayout = true
     }
 
@@ -195,8 +196,12 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
     private let scroll = ResultScrollView()
     private let table = ResultTable()
     private let hoverPlate = TintPlate(radius: 10) { _ in NSColor.labelColor.withAlphaComponent(0.04) }
-    private let selectionPlate = TintPlate(radius: 10) { view in
-        NSColor.controlAccentColor.withAlphaComponent(Theme.dark(view) ? 0.30 : 0.16)
+    private let selectionPlate = TintPlate(
+        radius: 10,
+        border: { view in Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.34 : 0.22) },
+        accentBar: true
+    ) { view in
+        Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.22 : 0.12)
     }
     private var refreshing = false, repeating = false, updatingTableSelection = false
     private var pressGeneration = 0
@@ -466,8 +471,12 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
                extendingSelection: extendingSelection, repeatKey: repeatKey)
     }
     private func makeSelectionPlate() -> TintPlate {
-        TintPlate(radius: 10) { view in
-            NSColor.controlAccentColor.withAlphaComponent(Theme.dark(view) ? 0.30 : 0.16)
+        TintPlate(
+            radius: 10,
+            border: { view in Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.28 : 0.18) },
+            accentBar: true
+        ) { view in
+            Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.18 : 0.10)
         }
     }
     private func hideExtraSelectionPlates() {

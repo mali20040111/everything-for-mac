@@ -1,11 +1,11 @@
-# Oil Find — 个人性能优化与功能增强版（Fork）
+# Oil Find Turbo — Oil Find 性能优化与功能增强版
 
 <p align="center">
   <img src="./assets/readme/hero.svg" width="100%" alt="Oil Find：苹果版的 Everything。按 ⇧⌘F，输入即出结果。">
 </p>
 
 <p align="center">
-  <a href="https://github.com/mali20040111/oil-find/releases/latest"><b>下载 Release</b></a>
+  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>下载 Release</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -13,7 +13,7 @@
   &nbsp;·&nbsp;
   <a href="#实测性能对比">性能对比</a>
   &nbsp;·&nbsp;
-  <a href="#从源码构建与安装">构建安装</a>
+  <a href="#下载安装与从源码构建">构建安装</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/oil-oil/oil-find">原版仓库</a>
 </p>
@@ -129,7 +129,7 @@ Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类
 ## 下载安装与从源码构建
 
 ### 方式一：直接下载 Release（推荐）
-1. 前往 [**Releases**](https://github.com/mali20040111/oil-find/releases/latest) 下载最新 `Oil-Find-*-arm64.dmg`（打开后将 `Oil Find.app` 拖入 `Applications`），或下载 `.zip` 解压后拖入「应用程序」。
+1. 前往 [**Releases**](https://github.com/mali20040111/oil-find-turbo/releases/latest) 下载最新 `Oil-Find-*-arm64.dmg`（打开后将 `Oil Find.app` 拖入 `Applications`），或下载 `.zip` 解压后拖入「应用程序」。
 2. 由于本 Fork 为个人免费自编译（ad-hoc 签名，未经过 Apple 商业公证），首次打开如果系统提示无法验证开发者，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Oil Find.app"
@@ -140,8 +140,8 @@ Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类
 需要 **macOS 14+**、**Apple Silicon（M 系列芯片）** 以及 **Xcode Command Line Tools**（无需安装完整 Xcode 即可编译与打包）：
 
 ```sh
-git clone -b custom/optimize https://github.com/mali20040111/oil-find.git
-cd oil-find
+git clone https://github.com/mali20040111/oil-find-turbo.git
+cd oil-find-turbo
 scripts/install.sh     # 编译 Release、覆盖安装到 /Applications/Oil Find.app 并自动清理 build/
 ```
 

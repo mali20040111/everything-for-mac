@@ -1,11 +1,11 @@
-# Oil Find — Performance & Workflow Fork (`custom/optimize`)
+# Oil Find Turbo — Performance & Workflow Fork of Oil Find
 
 <p align="center">
   <img src="./assets/readme/hero.en.svg" width="100%" alt="Oil Find: Everything, for the Mac. Press ⇧⌘F and results appear as you type.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/mali20040111/oil-find/releases/latest"><b>Download Release</b></a>
+  <a href="https://github.com/mali20040111/oil-find-turbo/releases/latest"><b>Download Release</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -127,7 +127,7 @@ Measured on the same **Apple M4 (10-core)** using `oilfind-cli` Release builds (
 ## Download & Build
 
 ### Option 1: Download Prebuilt Release (Recommended)
-1. Download the latest `Oil-Find-*-arm64.dmg` (open and drag `Oil Find.app` into `Applications`) or `.zip` from [**Releases**](https://github.com/mali20040111/oil-find/releases/latest).
+1. Download the latest `Oil-Find-*-arm64.dmg` (open and drag `Oil Find.app` into `Applications`) or `.zip` from [**Releases**](https://github.com/mali20040111/oil-find-turbo/releases/latest).
 2. Because this personal fork build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Oil Find.app"
@@ -138,8 +138,8 @@ Measured on the same **Apple M4 (10-core)** using `oilfind-cli` Release builds (
 Requires **macOS 14+**, **Apple silicon**, and **Xcode Command Line Tools** (full Xcode is not required to build or install; full Xcode is only needed to run `swift test`):
 
 ```sh
-git clone -b custom/optimize https://github.com/mali20040111/oil-find.git
-cd oil-find
+git clone https://github.com/mali20040111/oil-find-turbo.git
+cd oil-find-turbo
 scripts/install.sh     # builds Release, installs /Applications/Oil Find.app, and cleans build/
 ```
 

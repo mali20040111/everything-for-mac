@@ -42,10 +42,4 @@ final class SavedSearches {
             return true
         }
     }
-
-    func remove(_ query: String) {
-        var list = entries
-        list.removeAll { $0 == query }
-        defaults.set(list, forKey: key)
-    }
 }

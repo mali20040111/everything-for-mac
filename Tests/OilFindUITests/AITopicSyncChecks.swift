@@ -129,6 +129,15 @@ func runSyncChecks(_ root: URL) throws {
     try state.run("DELETE FROM threads WHERE thread_source='user'"); try importer.refresh()
     try check("Codex 删除话题后不被遗留日志复活", try index.search("").topics.isEmpty && index.search("Codex追加消息独特词").topics.isEmpty)
 
+    let reopenedImporter = AITopicIndexer(index: try AITopicIndex(url: indexURL), locations: .init(home: home))
+    try reopenedImporter.refresh(providers: [.codex])
+    try check("Reopening keeps a deleted state-backed session hidden", try index.search("").topics.isEmpty)
+    let orphanID = UUID().uuidString.lowercased()
+    let orphanMeta = try JSONSerialization.data(withJSONObject: ["type":"session_meta","payload":["id":orphanID]])
+    try (orphanMeta + Data([10]) + staleBody + Data([10])).write(to: sessions.appendingPathComponent("orphan.jsonl"))
+    try reopenedImporter.refresh(providers: [.codex])
+    try check("Unregistered legacy sessions still coexist with a state database", try index.search("").topics.map(\.id) == [orphanID])
+
     let legacyHome = directory.appendingPathComponent("legacy")
     let legacySessions = legacyHome.appendingPathComponent(".codex/sessions")
     try FileManager.default.createDirectory(at: legacySessions, withIntermediateDirectories: true)

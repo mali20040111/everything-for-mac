@@ -8,6 +8,8 @@ final class AITopicManager: ObservableObject {
     @Published private(set) var enabled: Bool
     @Published private(set) var includeArchived: Bool
     @Published private(set) var enabledProviders: Set<AITopicProvider>
+    @Published private(set) var installedProviders: Set<AITopicProvider>
+    @Published private(set) var providerSummaries: [AITopicProvider: (count: Int, latestModified: Double)] = [:]
     @Published private(set) var indexing = false
     @Published private(set) var failed = false
     @Published private(set) var count = 0
@@ -16,6 +18,12 @@ final class AITopicManager: ObservableObject {
     var onStatusChange: (() -> Void)?
     var onAvailabilityChange: (() -> Void)?
     var isEnabled: Bool { enabled && !activeProviders.isEmpty }
+    /// Only providers detected on this machine (or with existing cached topics) should be displayed.
+    var visibleProviders: [AITopicProvider] {
+        AITopicProvider.allCases.filter { provider in
+            installedProviders.contains(provider) || (providerSummaries[provider]?.count ?? 0) > 0
+        }
+    }
     private let defaults: UserDefaults
     private let detectProviders: () -> Set<AITopicProvider>
     let url: URL
@@ -37,6 +45,8 @@ final class AITopicManager: ObservableObject {
     private var watcher: FSWatcher?
     private var databaseWatcher: AITopicFileWatcher?
     private var codexDatabaseWatcher: AITopicFileWatcher?
+    private var cursorDatabaseWatcher: AITopicFileWatcher?
+    private var opencodeDatabaseWatcher: AITopicFileWatcher?
     private var timer: Timer?
     private var pending: DispatchWorkItem?
     private var running = false, started = false, visible = false
@@ -55,6 +65,7 @@ final class AITopicManager: ObservableObject {
         let archived = defaults.bool(forKey: "aiTopicsIncludeArchived")
         includeArchived = archived; showArchived = archived
         let installed = detectProviders()
+        installedProviders = installed
         let storedProviders = Set(AITopicProvider.allCases.filter { defaults.object(forKey: Self.providerPreferenceKey($0)) as? Bool ?? installed.contains($0) })
         enabledProviders = storedProviders; selectedProviders = storedProviders
     }
@@ -64,6 +75,7 @@ final class AITopicManager: ObservableObject {
     func start() { guard !started else { return }; started = true; if !refreshProviderAvailability() { enabledChanged() } }
     @discardableResult func refreshProviderAvailability() -> Bool {
         let installed = detectProviders()
+        if installedProviders != installed { installedProviders = installed }
         let updated = Set(AITopicProvider.allCases.filter { defaults.object(forKey: Self.providerPreferenceKey($0)) as? Bool ?? installed.contains($0) })
         guard locked({ selectedProviders != updated }) else { return false }
         locked { selectedProviders = updated }
@@ -76,12 +88,14 @@ final class AITopicManager: ObservableObject {
         watcher?.stop(); watcher = nil
         databaseWatcher?.stop(); databaseWatcher = nil
         codexDatabaseWatcher?.stop(); codexDatabaseWatcher = nil
+        cursorDatabaseWatcher?.stop(); cursorDatabaseWatcher = nil
+        opencodeDatabaseWatcher?.stop(); opencodeDatabaseWatcher = nil
         locked { active = false; lifecycle += 1; queryGeneration += 1 }
         // Drain connections on their owner queues, without blocking the main thread.
         writerQueue.async { [self] in importer = nil; importerLifecycle = nil; initialImportPending.removeAll(); writer = nil }
         readerQueue.async { [self] in reader = nil }
     }
-    deinit { watcher?.stop(); databaseWatcher?.stop(); codexDatabaseWatcher?.stop(); timer?.invalidate() }
+    deinit { watcher?.stop(); databaseWatcher?.stop(); codexDatabaseWatcher?.stop(); cursorDatabaseWatcher?.stop(); opencodeDatabaseWatcher?.stop(); timer?.invalidate() }
     func setEnabled(_ value: Bool) {
         enabled = value; defaults.set(value, forKey: "aiTopicsEnabled"); enabledChanged()
     }
@@ -117,6 +131,8 @@ final class AITopicManager: ObservableObject {
         watcher?.stop(); watcher = nil
         databaseWatcher?.stop(); databaseWatcher = nil
         codexDatabaseWatcher?.stop(); codexDatabaseWatcher = nil
+        cursorDatabaseWatcher?.stop(); cursorDatabaseWatcher = nil
+        opencodeDatabaseWatcher?.stop(); opencodeDatabaseWatcher = nil
         syncQueue = AITopicSyncQueue(); failedProviders.removeAll()
         onAvailabilityChange?()
         guard usable else { indexing = false; failed = false; onChange?(); return }
@@ -127,6 +143,8 @@ final class AITopicManager: ObservableObject {
         if providers.contains(.workbuddy) { roots.append(locations.workbuddy.path) }
         if providers.contains(.antigravity) { roots.append(locations.antigravity.path) }
         if providers.contains(.harness) { roots.append(locations.harness.path) }
+        if providers.contains(.cursor) { roots.append(locations.cursor.appendingPathComponent("User/globalStorage").path) }
+        if providers.contains(.opencode) { roots.append(locations.opencode.path) }
         roots = roots.map { path in
             var url = URL(fileURLWithPath: path)
             while !FileManager.default.fileExists(atPath: url.path) && url.path != "/" { url.deleteLastPathComponent() }
@@ -136,7 +154,12 @@ final class AITopicManager: ObservableObject {
             guard let self else { return }
             let changed = rescan ? providers : Set(providers.filter { provider in changes.contains { self.affectsTopics($0.path, provider: provider) } })
             guard !changed.isEmpty else { return }
-            DispatchQueue.main.async { [weak self] in self?.databaseWatcher?.rescan(); self?.requestRefresh(providers: changed) }
+            DispatchQueue.main.async { [weak self] in
+                self?.databaseWatcher?.rescan()
+                self?.cursorDatabaseWatcher?.rescan()
+                self?.opencodeDatabaseWatcher?.rescan()
+                self?.requestRefresh(providers: changed)
+            }
         }
         _ = watcher?.start()
         if providers.contains(.codex) {
@@ -148,6 +171,19 @@ final class AITopicManager: ObservableObject {
             databaseWatcher = AITopicFileWatcher(paths: [locations.workbuddy.path, locations.workbuddy.appendingPathComponent("workbuddy.db").path, locations.workbuddy.appendingPathComponent("workbuddy.db-wal").path], queue: eventQueue) { [weak self] in
                 guard let self else { return }
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.workbuddy]) }
+            }
+        }
+        if providers.contains(.cursor) {
+            let dir = locations.cursor.appendingPathComponent("User/globalStorage")
+            let db = dir.appendingPathComponent("state.vscdb")
+            cursorDatabaseWatcher = AITopicFileWatcher(paths: [dir.path, db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
+                DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.cursor]) }
+            }
+        }
+        if providers.contains(.opencode) {
+            let db = locations.opencode.appendingPathComponent("opencode.db")
+            opencodeDatabaseWatcher = AITopicFileWatcher(paths: [locations.opencode.path, db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
+                DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.opencode]) }
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.requestRefresh() }
@@ -190,6 +226,12 @@ final class AITopicManager: ObservableObject {
             guard path.hasPrefix(codex + "/") else { return false }
             let relative = String(path.dropFirst(codex.count + 1))
             return relative.hasPrefix("state_") || relative.hasPrefix("thread_history_") || relative.hasPrefix("sessions/") || relative.hasPrefix("archived_sessions/") || relative == "sessions" || relative == "archived_sessions"
+        case .cursor:
+            let root = Self.canonicalPath(locations.cursor.appendingPathComponent("User/globalStorage").path)
+            return path == root || path == root + "/state.vscdb" || path == root + "/state.vscdb-wal"
+        case .opencode:
+            let root = Self.canonicalPath(locations.opencode.path)
+            return path == root || path == root + "/opencode.db" || path == root + "/opencode.db-wal" || path.hasPrefix(root + "/storage/")
         }
     }
     private static func canonicalPath(_ path: String) -> String {
@@ -274,7 +316,7 @@ final class AITopicManager: ObservableObject {
                     if current != lastNotifiedVersion, Date().timeIntervalSince(self.lastProgress) > 0.5 {
                         lastNotifiedVersion = current
                         self.lastProgress = Date()
-                        DispatchQueue.main.async { [weak self] in
+                        DispatchQueue.main.async { [weak self = self] in
                             guard let self, self.locked({ self.lifecycle == token }) else { return }; self.onChange?()
                         }
                     }
@@ -304,7 +346,8 @@ final class AITopicManager: ObservableObject {
             catch { failures.insert(job.history); complete = true; Self.reportFailure(error, provider: job.history, stage: "writer") }
             let dataChanged = (self.writer?.mutationVersion ?? initialVersion) != lastNotifiedVersion
             let includeArchived = self.locked { self.showArchived }
-            let total = (try? self.writer?.count(providers: capturedProviders, includeArchived: includeArchived)) ?? 0
+            let summaries = (try? self.writer?.providerSummaries(providers: capturedProviders, includeArchived: includeArchived)) ?? [:]
+            let total = summaries.values.reduce(0) { $0 + $1.count }
             let size = ["", "-wal"].reduce(Int64(0)) { total, suffix in
                 total + ((try? FileManager.default.attributesOfItem(atPath: self.url.path + suffix)[.size] as? NSNumber)?.int64Value ?? 0)
             }
@@ -319,6 +362,7 @@ final class AITopicManager: ObservableObject {
                 let wasIndexing = self.indexing, wasFailed = self.failed
                 self.indexing = !self.syncQueue.isEmpty && !self.locked({ self.suspended })
                 self.failed = !self.failedProviders.isEmpty; self.diskBytes = size; self.count = total
+                self.providerSummaries = summaries
                 if dataChanged { self.onChange?() }
                 else if wasIndexing != self.indexing || wasFailed != self.failed { self.onStatusChange?() }
                 self.scheduleRefresh(immediate: true)
@@ -358,33 +402,54 @@ final class AITopicManager: ObservableObject {
             }
         }
     }
-    func readSearch(_ text: String, isCancelled: @escaping () -> Bool) throws -> AITopicSearchResult {
+    func readSearch(_ text: String, provider: AITopicProvider? = nil, limit: Int = Int.max, isCancelled: @escaping () -> Bool) throws -> AITopicSearchResult {
         let (token, providers, archived) = locked { (lifecycle, selectedProviders, showArchived) }
         let pinyin = defaults.object(forKey: "pinyinEnabled") as? Bool ?? true
         guard isEnabled, !providers.isEmpty else { return .init(topics: [], hasMore: false, elapsedMs: 0) }
+        if let provider, !providers.contains(provider) { return .init(topics: [], hasMore: false, elapsedMs: 0) }
         let cancelled = { [weak self] in
             guard let self else { return true }; return isCancelled() || self.locked { self.lifecycle != token }
         }
         return try readerQueue.sync {
             if reader == nil { reader = try AITopicIndex(url: url, readOnly: true) }
-            let found = try reader!.search(text, providers: searchableProviders(providers, index: reader!), limit: Int.max, includeArchived: archived, pinyin: pinyin, isCancelled: cancelled)
+            let found = try reader!.search(text, provider: provider, providers: searchableProviders(providers, index: reader!), limit: limit, includeArchived: archived, pinyin: pinyin, isCancelled: cancelled)
             return cancelled() ? .init(topics: [], hasMore: false, elapsedMs: found.elapsedMs) : found
+        }
+    }
+    func readProviderSummaries(isCancelled: @escaping () -> Bool = { false }) throws -> [AITopicProvider: (count: Int, latestModified: Double)] {
+        let (providers, archived) = locked { (selectedProviders, showArchived) }
+        guard isEnabled, !providers.isEmpty, FileManager.default.fileExists(atPath: url.path) else { return [:] }
+        if isCancelled() { return [:] }
+        return try readerQueue.sync {
+            if isCancelled() { return [:] }
+            if reader == nil { reader = try AITopicIndex(url: url, readOnly: true) }
+            return try reader!.providerSummaries(providers: searchableProviders(providers, index: reader!), includeArchived: archived)
+        }
+    }
+    func readTopicPreview(for key: String, limit: Int = 20) -> (AITopic?, [String]) {
+        readerQueue.sync {
+            if reader == nil { reader = try? AITopicIndex(url: url, readOnly: true) }
+            let topic = try? reader?.topic(key)
+            let messages = (try? reader?.previewMessages(for: key, limit: limit)) ?? []
+            return (topic, messages)
         }
     }
     private func refreshCount() {
         let (token, providers, archived) = locked { (lifecycle, selectedProviders, showArchived) }
         readerQueue.async { [weak self] in
             guard let self else { return }
-            var total = 0
+            var summaries: [AITopicProvider: (count: Int, latestModified: Double)] = [:]
             if !providers.isEmpty, FileManager.default.fileExists(atPath: self.url.path) {
                 do {
                     if self.reader == nil { self.reader = try AITopicIndex(url: self.url, readOnly: true) }
-                    total = try self.reader!.count(providers: self.searchableProviders(providers, index: self.reader!), includeArchived: archived)
-                } catch { total = 0 }
+                    summaries = try self.reader!.providerSummaries(providers: self.searchableProviders(providers, index: self.reader!), includeArchived: archived)
+                } catch { summaries = [:] }
             }
+            let total = summaries.values.reduce(0) { $0 + $1.count }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.locked({ self.lifecycle == token }) else { return }
                 self.count = total
+                self.providerSummaries = summaries
             }
         }
     }

@@ -106,6 +106,7 @@ final class M26CoreTests: XCTestCase {
         defer { manager.stop() }
         manager.startOffline()
         wait { manager.state == .ready }
+        XCTAssertEqual(manager.store?.version, 1)
         XCTAssertFalse(contains("skip.log", root: root, store: try XCTUnwrap(manager.store)))
         XCTAssertTrue(contains("keep.txt", root: root, store: try XCTUnwrap(manager.store)))
         XCTAssertFalse(manager.isRescanning)

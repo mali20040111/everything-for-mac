@@ -5,11 +5,19 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
     private let manager: AITopicManager
     private let icons = AITopicIcons()
     private var chinese: Bool { L10n.chinese }
+    private(set) var activeProvider: AITopicProvider?
     var onChange: (() -> Void)?
     var onStatusChange: (() -> Void)?
     var isEnabled: Bool { manager.isEnabled }
-    var placeholder: String { L10n.text("topicsPlaceholder", chinese: chinese) }
+    var placeholder: String {
+        if let activeProvider {
+            return L10n.text("topicsPlaceholderInFolder", chinese: chinese, activeProvider.name)
+        }
+        return L10n.text("topicsPlaceholder", chinese: chinese)
+    }
     var title: String { L10n.text("topicsTitle", chinese: chinese) }
+    var activeFolderTitle: String? { activeProvider?.name }
+    var activeFolderIcon: NSImage? { activeProvider.map { icons.image($0) } }
     var status: String? {
         manager.failed ? L10n.text("topicsSyncFailed", chinese: chinese) : manager.indexing ? L10n.text("topicsBuildingShort", chinese: chinese) : nil
     }
@@ -17,11 +25,44 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
         self.manager = manager
         manager.onChange = { [weak self] in self?.onChange?() }
         manager.onStatusChange = { [weak self] in self?.onStatusChange?() }
-        manager.onAvailabilityChange = { [weak self] in self?.onChange?() }
+        manager.onAvailabilityChange = { [weak self] in
+            guard let self else { return }
+            if let current = self.activeProvider, !self.manager.isProviderEnabled(current) {
+                self.activeProvider = nil
+            }
+            self.onChange?()
+        }
+    }
+    @discardableResult func enterFolder(_ scope: String) -> Bool {
+        guard let provider = AITopicProvider(rawValue: scope), manager.isProviderEnabled(provider) else { return false }
+        activeProvider = provider
+        return true
+    }
+    @discardableResult func exitFolder() -> Bool {
+        guard activeProvider != nil else { return false }
+        activeProvider = nil
+        return true
     }
     func visibilityChanged(_ visible: Bool) { manager.visibilityChanged(visible) }
     func backgroundIndexingChanged(_ busy: Bool) { manager.backgroundIndexingChanged(busy) }
     func loadPreview(for itemID: String, completion: @escaping (String, [String]) -> Void) {
+        if itemID.hasPrefix("folder:"), let provider = AITopicProvider(rawValue: String(itemID.dropFirst("folder:".count))) {
+            manager.search("", provider: provider, limit: 12) { result in
+                switch result {
+                case .success(let found):
+                    let lines = found.topics.map { topic -> String in
+                        let title = topic.title.isEmpty ? L10n.text("topicsUntitled") : topic.title
+                        let date = Presentation.dateText(Date(timeIntervalSince1970: topic.modified), now: Date(), calendar: .current, chinese: L10n.chinese)
+                        let snippet = topic.excerpt.isEmpty ? "" : "\n  " + topic.excerpt
+                        return "• \(title)  (\(date))\(snippet)"
+                    }
+                    completion(provider.name, lines.isEmpty ? [L10n.text("topicsFolderEmpty")] : lines)
+                case .failure:
+                    completion(provider.name, [])
+                }
+            }
+            return
+        }
         manager.loadPreview(for: itemID) { topic, messages in
             completion(topic?.project ?? "", messages)
         }
@@ -61,12 +102,12 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                 case .modified(let range):
                     hasSyntax = true
                     modifiedRanges.append(range)
-                case .fileName(let bytes), .folderName(let bytes):
+                case .fileName(let bytes), .folderName(let bytes), .wholeWord(let bytes), .wholeName(let bytes):
                     hasSyntax = true
                     hasFileOnlyFilter = true
                     let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { positiveTerms.append(text) }
-                case .ext, .noExtension, .kind, .filesOnly, .foldersOnly, .size, .path, .glob, .regex:
+                case .ext, .noExtension, .kind, .filesOnly, .foldersOnly, .size, .path, .glob, .regex, .depth, .nameLength, .parent:
                     hasSyntax = true
                     hasFileOnlyFilter = true
                 }
@@ -85,13 +126,56 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
     }
 
     func prepareSearch(_ query: Query, isCancelled: @escaping () -> Bool) -> () throws -> [AdditionalSearchItem] {
+        prepareSearch(query, isAdditionalTabOnly: false, isCancelled: isCancelled)
+    }
+
+    func prepareSearch(_ query: Query, isAdditionalTabOnly: Bool, isCancelled: @escaping () -> Bool) -> () throws -> [AdditionalSearchItem] {
         let images = Dictionary(uniqueKeysWithValues: AITopicProvider.allCases.map { ($0, icons.image($0)) })
         let chinese = chinese
+        let scopedProvider = isAdditionalTabOnly ? activeProvider : nil
+        let installedSnapshot = manager.installedProviders
+        let enabledSnapshot = manager.enabledProviders
         guard let plan = Self.topicQuery(from: query) else {
             return { [] }
         }
+        // In the AI Topics tab with an empty query at root level, display one folder per installed/present platform.
+        if isAdditionalTabOnly && scopedProvider == nil && plan.text.isEmpty && plan.modifiedRanges.isEmpty {
+            return { [manager] in
+                let summaries = (try? manager.readProviderSummaries(isCancelled: isCancelled)) ?? [:]
+                if isCancelled() { return [] }
+                let present = AITopicProvider.allCases.filter { provider in
+                    enabledSnapshot.contains(provider) && (installedSnapshot.contains(provider) || (summaries[provider]?.count ?? 0) > 0)
+                }
+                let sorted = present.sorted { lhs, rhs in
+                    let lm = summaries[lhs]?.latestModified ?? 0
+                    let rm = summaries[rhs]?.latestModified ?? 0
+                    if lm != rm { return lm > rm }
+                    return lhs.name < rhs.name
+                }
+                return sorted.enumerated().map { idx, provider in
+                    let info = summaries[provider] ?? (count: 0, latestModified: 0)
+                    let detail = info.count > 0
+                        ? L10n.text("topicsFolderCount", chinese: chinese, Presentation.countText(info.count))
+                        : L10n.text("topicsFolderEmpty", chinese: chinese)
+                    let modified = info.latestModified > 0 ? Date(timeIntervalSince1970: info.latestModified) : Date.distantPast
+                    return AdditionalSearchItem(
+                        id: "folder:" + provider.rawValue,
+                        title: provider.name,
+                        detail: detail,
+                        location: L10n.text("topicsFolderBadge", chinese: chinese),
+                        modified: modified,
+                        icon: images[provider]!,
+                        relevance: Int32(1000 - idx),
+                        availabilityScope: provider.rawValue,
+                        isFolder: true,
+                        folderScope: provider.rawValue,
+                        actions: []
+                    )
+                }
+            }
+        }
         return { [manager] in
-            let found = try manager.readSearch(plan.text, isCancelled: isCancelled)
+            let found = try manager.readSearch(plan.text, provider: scopedProvider, isCancelled: isCancelled)
             if isCancelled() { return [] }
             let topics = plan.modifiedRanges.isEmpty ? found.topics : found.topics.filter { topic in
                 plan.modifiedRanges.allSatisfy { range in

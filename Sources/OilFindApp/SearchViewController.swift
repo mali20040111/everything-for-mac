@@ -13,11 +13,71 @@ private final class SearchGeneration {
     func current(_ token: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return value == token }
 }
 
+private final class TopicFolderBar: FlippedView {
+    private let backButton = NSButton()
+    private let slashLabel = Theme.label(12, .regular, .tertiaryLabelColor)
+    private let iconView = NSImageView()
+    private let folderLabel = Theme.label(12.5, .semibold, .labelColor)
+    private let hintLabel = Theme.label(11, .regular, .tertiaryLabelColor)
+    private let divider = SeparatorView()
+    var onBack: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        backButton.isBordered = false
+        backButton.font = .systemFont(ofSize: 12, weight: .medium)
+        backButton.contentTintColor = .controlAccentColor
+        backButton.target = self
+        backButton.action = #selector(goBack)
+        slashLabel.stringValue = "/"
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        hintLabel.alignment = .right
+        [backButton, slashLabel, iconView, folderLabel, hintLabel, divider].forEach(addSubview)
+        localize()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(rootTitle: String, folderTitle: String, icon: NSImage?) {
+        backButton.title = "‹ " + rootTitle
+        folderLabel.stringValue = folderTitle
+        iconView.image = icon
+        localize()
+        needsLayout = true
+    }
+
+    func localize() {
+        hintLabel.stringValue = L10n.text("topicsFolderBackHint")
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let backW = Theme.textWidth(backButton.title, font: backButton.font!) + 8
+        backButton.frame = NSRect(x: 20, y: 4, width: backW, height: 20)
+        slashLabel.frame = NSRect(x: backButton.frame.maxX + 4, y: 6, width: 10, height: 16)
+        var x = slashLabel.frame.maxX + 4
+        if iconView.image != nil {
+            iconView.isHidden = false
+            iconView.frame = NSRect(x: x, y: 6, width: 16, height: 16)
+            x += 22
+        } else {
+            iconView.isHidden = true
+        }
+        let hintW: CGFloat = 110
+        folderLabel.frame = NSRect(x: x, y: 5, width: max(40, bounds.width - x - hintW - 24), height: 18)
+        hintLabel.frame = NSRect(x: bounds.width - hintW - 20, y: 6, width: hintW, height: 16)
+        divider.frame = NSRect(x: 0, y: bounds.height - Theme.pixel(self), width: bounds.width, height: Theme.pixel(self))
+    }
+
+    @objc private func goBack() { onBack?() }
+}
+
 final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDelegate {
     let searchField = SearchField(frame: .zero)
     let filters = FilterBar(frame: .zero)
+    private let topicFolderBar = TopicFolderBar(frame: .zero)
     let results = ResultsView(frame: .zero)
-    let previewPane = PreviewPane(frame: .zero)
+    private var previewPane: PreviewPane?
     let footer = FooterBar(frame: .zero)
     let quickLook = QuickLook()
     private let topLine = SeparatorView(), bottomLine = SeparatorView(), previewSeparator = SeparatorView()
@@ -71,8 +131,47 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     private func refreshAdditionalFilter() {
         guard isViewLoaded else { return }
+        if !filters.additionalSelected {
+            _ = additionalSearchProvider?.exitFolder()
+        }
         filters.additionalTitle = additionalSearchProvider?.isEnabled == true ? additionalSearchProvider?.title : nil
         searchField.placeholder = filters.additionalSelected ? additionalSearchProvider?.placeholder : nil
+        refreshTopicFolderBar()
+    }
+    private func refreshTopicFolderBar() {
+        guard isViewLoaded else { return }
+        if filters.additionalSelected, let provider = additionalSearchProvider, let folderTitle = provider.activeFolderTitle {
+            topicFolderBar.configure(rootTitle: provider.title, folderTitle: folderTitle, icon: provider.activeFolderIcon)
+            topicFolderBar.isHidden = syntaxVisible
+        } else {
+            topicFolderBar.isHidden = true
+        }
+        view.needsLayout = true
+    }
+    private func enterAdditionalFolder(_ scope: String) {
+        guard filters.additionalSelected, additionalSearchProvider?.enterFolder(scope) == true else { return }
+        refreshAdditionalFilter()
+        setBrowsing(false)
+        searchField.focus()
+        startSearch()
+    }
+    private func exitAdditionalFolder() -> Bool {
+        guard filters.additionalSelected, additionalSearchProvider?.exitFolder() == true else { return false }
+        refreshAdditionalFilter()
+        setBrowsing(false)
+        searchField.focus()
+        startSearch()
+        return true
+    }
+    private func updateGhostSuggestion() {
+        guard !snapshot, !searchField.editor.hasMarkedText() else { searchField.ghostSuffix = nil; return }
+        let input = searchField.text
+        guard !input.isEmpty else { searchField.ghostSuffix = nil; return }
+        if filters.additionalSelected {
+            searchField.ghostSuffix = QuerySyntaxHighlighter.ghostSuffix(for: input, saved: [], recent: recentQueries.entries)
+        } else {
+            searchField.ghostSuffix = QuerySyntaxHighlighter.ghostSuffix(for: input, saved: savedSearches.entries, recent: recentQueries.entries)
+        }
     }
     private func additionalStatusChanged() {
         guard isViewLoaded else { return }
@@ -104,7 +203,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if view.window?.isVisible == true { startSearch(preserveSelection: true) }
         else { refreshProgress() }
     }
-    func panelDidHide() { recordCurrentQuery(); additionalSearchProvider?.visibilityChanged(false) }
+    func panelDidHide() { recordCurrentQuery(); searchField.ghostSuffix = nil; additionalSearchProvider?.visibilityChanged(false) }
     private let additionalQueue = DispatchQueue(label: "com.oiloil.find.additional", qos: .userInitiated)
     private let supplementQueue = DispatchQueue(label: "com.oiloil.find.supplement", qos: .userInteractive)
     var additionalSources: (() -> [SearchSource])?
@@ -152,20 +251,28 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     override func loadView() { view = PanelSurface(snapshot: snapshot) }
     override func viewDidLoad() {
         super.viewDidLoad()
-        [searchField, topLine, filters, results, previewSeparator, previewPane, empty, indexing, bottomLine, footer, syntax].forEach(view.addSubview)
+        [searchField, topLine, filters, topicFolderBar, results, previewSeparator, empty, indexing, bottomLine, footer, syntax].forEach(view.addSubview)
+        topicFolderBar.isHidden = true
+        topicFolderBar.onBack = { [weak self] in
+            guard let self else { return }
+            if !self.searchField.text.isEmpty {
+                self.searchField.ghostSuffix = nil
+                self.searchField.text = ""
+            }
+            _ = self.exitAdditionalFolder()
+        }
         syntax.isHidden = true
-        previewPane.isHidden = !previewPaneVisible
         previewSeparator.isHidden = !previewPaneVisible
         syntax.onExample = { [weak self] example in
-            guard let self else { return }; self.setBrowsing(false); self.searchField.text = example; self.toggleSyntax(false); self.searchField.focus(); self.startSearch()
+            guard let self else { return }; self.setBrowsing(false); self.searchField.text = example; self.toggleSyntax(false); self.searchField.focus(); self.updateGhostSuggestion(); self.startSearch()
         }
         searchField.onSelectionChange = { [weak self] in self?.refreshDiagnostics() }
-        searchField.onChange = { [weak self] in self?.setBrowsing(false); self?.startSearch() }
-        searchField.onClear = { [weak self] in self?.recordCurrentQuery() }
+        searchField.onChange = { [weak self] in self?.setBrowsing(false); self?.updateGhostSuggestion(); self?.startSearch() }
+        searchField.onClear = { [weak self] in self?.recordCurrentQuery(); self?.searchField.ghostSuffix = nil }
         searchField.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         searchField.onRecent = { [weak self] in self?.showRecentQueries() }
         searchField.hasRecentQueries = !snapshot && (!recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty)
-        filters.onChange = { [weak self] in self?.refreshAdditionalFilter(); self?.searchField.focus(); self?.startSearch() }
+        filters.onChange = { [weak self] in self?.refreshAdditionalFilter(); self?.updateGhostSuggestion(); self?.searchField.focus(); self?.startSearch() }
         filters.onSortChange = { [weak self] in
             guard let self, !self.snapshot else { return }
             UserDefaults.standard.set(FilterBar.sortName(self.filters.options.sort), forKey: "sortKey")
@@ -229,6 +336,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private func localize() {
         footer.spacePreview = (browsingResults || searchField.text.isEmpty) && previewWithSpace
         filters.localize(); footer.localize(); empty.localize(); indexing.localize(); syntax.localize(); results.localize()
+        topicFolderBar.localize()
         searchField.localize()
         refreshAdditionalFilter()
         if let result = results.result { updateFooter(result) }
@@ -242,18 +350,24 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         searchField.frame = NSRect(x: 0, y: 0, width: w, height: 64)
         topLine.frame = NSRect(x: 0, y: 64, width: w, height: px)
         filters.frame = NSRect(x: 0, y: 64 + px, width: w, height: 40)
-        let top: CGFloat = 104 + px
+        var top: CGFloat = 104 + px
+        let showFolderBar = filters.additionalSelected && additionalSearchProvider?.activeFolderTitle != nil && !syntaxVisible
+        topicFolderBar.isHidden = !showFolderBar
+        if showFolderBar {
+            topicFolderBar.frame = NSRect(x: 0, y: top, width: w, height: 28)
+            top += 28
+        }
         let region = NSRect(x: 0, y: top, width: w, height: max(0, h - top - 34 - px))
         [empty, indexing, syntax].forEach { $0.frame = region }
         let showPreview = previewPaneVisible && stateView == nil && !syntaxVisible
-        previewPane.isHidden = !showPreview
+        previewPane?.isHidden = !showPreview
         previewSeparator.isHidden = !showPreview
         if showPreview {
             let previewWidth = min(400, max(260, floor(w * 0.38)))
             let listWidth = max(240, w - previewWidth - px)
             results.frame = NSRect(x: 0, y: top, width: listWidth, height: region.height)
             previewSeparator.frame = NSRect(x: listWidth, y: top, width: px, height: region.height)
-            previewPane.frame = NSRect(x: listWidth + px, y: top, width: w - listWidth - px, height: region.height)
+            previewPane?.frame = NSRect(x: listWidth + px, y: top, width: w - listWidth - px, height: region.height)
         } else {
             results.frame = region
         }
@@ -265,21 +379,30 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         previewPaneVisible = visible
         if !snapshot { preferences.set(visible, forKey: "showPreviewPane") }
         view.needsLayout = true
-        refreshPreviewPane()
+        if visible { refreshPreviewPane() } else { previewPane?.clear() }
         onPreviewPaneToggle?()
     }
     func togglePreviewPane() { setPreviewPaneVisible(!previewPaneVisible) }
     private func refreshPreviewPane() {
         guard previewPaneVisible && stateView == nil && !syntaxVisible else { return }
+        let pane: PreviewPane
+        if let previewPane {
+            pane = previewPane
+        } else {
+            pane = PreviewPane(frame: .zero)
+            view.addSubview(pane, positioned: .above, relativeTo: results)
+            previewPane = pane
+            view.needsLayout = true
+        }
         if let item = results.selectedItem {
-            previewPane.show(file: item)
+            pane.show(file: item)
         } else if let topic = results.selectedAdditional {
             let provider = additionalSearchProvider
-            previewPane.show(topic: topic) { completion in
+            pane.show(topic: topic) { completion in
                 provider?.loadPreview(for: topic.id, completion: completion)
             }
         } else {
-            previewPane.clear()
+            pane.clear()
         }
     }
     func setState(_ state: StateView.State?) {
@@ -289,7 +412,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let target: NSView = stateView ?? (results as NSView)
         footer.actionable = !syntaxVisible && stateView == nil && (results.result?.total ?? 0) > 0
         guard previous !== target else { return }
-        let animate = !snapshot && view.window?.isVisible == true && previous !== target
+        let animate = !snapshot && view.window?.isVisible == true
         for item in [results, empty, indexing] as [NSView] {
             let visible = item === target
             if visible { item.isHidden = false }
@@ -371,7 +494,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let initialVersions = Dictionary(uniqueKeysWithValues: sources.map { source in (source.id, source.store.read { source.store.version }) })
         let supplementary = additionalOnly ? nil : supplementaryProvider?.prepareSearch(query, options: options, sources: sources, isCancelled: cancelled)
         let additional = additionalSearchProvider.flatMap { provider in
-            provider.isEnabled && (additionalOnly || options.kind == nil) ? provider.prepareSearch(query, isCancelled: cancelled) : nil
+            provider.isEnabled && (additionalOnly || options.kind == nil) ? provider.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: cancelled) : nil
         }
         additionalSearchFailed = false
         additionalPending = additional != nil && !passive
@@ -500,11 +623,13 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func toggleSyntax(_ show: Bool? = nil) {
         let visible = show ?? !syntaxVisible
         syntaxVisible = visible
+        refreshTopicFolderBar()
         footer.actionable = !visible && stateView == nil && (results.result?.total ?? 0) > 0
         syntax.isHidden = false
         Theme.Motion.opacity(syntax, to: visible ? 1 : 0, using: snapshot ? nil : Theme.Motion.chip)
         if let layer = syntax.layer { Theme.Motion.animate(layer, "transform.translation.y", to: visible ? 0 : 8, using: snapshot ? nil : Theme.Motion.chip) }
         if !visible {
+            refreshPreviewPane()
             if snapshot { syntax.isHidden = true }
             else { DispatchQueue.main.asyncAfter(deadline: .now() + Theme.Motion.chip.settlingDuration) { [weak self] in if self?.syntaxVisible == false { self?.syntax.isHidden = true } } }
         }
@@ -539,6 +664,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func prepareSnapshot(state: String, query: String, options: SearchOptions, store: IndexStore?, selection: Int, additionalSources: [SearchSource] = [], additionalOnly: Bool = false) throws {
         _ = view
         searchField.text = state == "recent" ? "" : query; filters.options = options
+        setBrowsing(false)
         if state == "indexing" {
             setState(.indexing); indexing.updateCount(1_234_567); searchField.indexing = true
             footer.text = L10n.text("footer.indexing", Presentation.countText(1_234_567)); return
@@ -642,8 +768,34 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         case 116: results.page(-1, extendingSelection: shift, repeatKey: event.isARepeat); return true
         case 121: results.page(1, extendingSelection: shift, repeatKey: event.isARepeat); return true
         case 36, 76: if command { revealSelected() } else { openSelected() }; return true
-        case 48: filters.cycle(shift ? -1 : 1); return true
-        case 53: if quickLook.isVisible { quickLook.close() } else { hidePanel?() }; return true
+        case 48:
+            if modifiers.isEmpty && searchField.acceptGhostSuggestion() {
+                setBrowsing(false); updateGhostSuggestion(); startSearch(); return true
+            }
+            filters.cycle(shift ? -1 : 1); return true
+        case 124 where modifiers.isEmpty:
+            if let editor = searchField.input.currentEditor(),
+               editor.selectedRange.location == (editor.string as NSString).length,
+               editor.selectedRange.length == 0,
+               searchField.acceptGhostSuggestion() {
+                setBrowsing(false); updateGhostSuggestion(); startSearch(); return true
+            }
+            if (browsingResults || searchField.text.isEmpty),
+               let folder = results.selectedAdditional, folder.isFolder, let scope = folder.folderScope {
+                enterAdditionalFolder(scope); return true
+            }
+            return false
+        case 123 where modifiers.isEmpty:
+            if searchField.text.isEmpty && exitAdditionalFolder() { return true }
+            return false
+        case 51 where modifiers.isEmpty:
+            if searchField.text.isEmpty && exitAdditionalFolder() { return true }
+            return false
+        case 53:
+            if quickLook.isVisible { quickLook.close() }
+            else if exitAdditionalFolder() { return true }
+            else { hidePanel?() }
+            return true
         case 51 where command: trashSelected(); return true
         default: break
         }
@@ -678,7 +830,13 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         return (online, urls)
     }
     private func openSelected() {
-        if results.selectedCount <= 1, let item = results.selectedAdditional { performAdditional(item, kind: .open); return }
+        if results.selectedCount <= 1, let item = results.selectedAdditional {
+            if item.isFolder, let scope = item.folderScope {
+                enterAdditionalFolder(scope)
+                return
+            }
+            performAdditional(item, kind: .open); return
+        }
         guard stateView == nil, (view.window as? SearchPanel)?.hiding != true, existingOnlineURLs() != nil else { return }
         results.pressOpen { [weak self] in
             guard let self, let (_, stillOnline) = self.existingOnlineURLs() else { return }
@@ -833,9 +991,18 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     @objc private func additionalContextAction(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? AdditionalSearchAction else { return }; runAdditional(action)
     }
+    @objc private func openAdditionalFolderAction(_ sender: NSMenuItem) {
+        guard let scope = sender.representedObject as? String else { return }
+        enterAdditionalFolder(scope)
+    }
     private func contextMenu() -> NSMenu {
         let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false
         if results.selectedCount <= 1, let selected = results.selectedAdditional {
+            if selected.isFolder, let scope = selected.folderScope {
+                let item = NSMenuItem(title: L10n.text("topicsOpenFolder"), action: #selector(openAdditionalFolderAction(_:)), keyEquivalent: "")
+                item.target = self; item.representedObject = scope; menu.addItem(item)
+                return menu
+            }
             for action in selected.actions {
                 let item = NSMenuItem(title: action.title, action: #selector(additionalContextAction(_:)), keyEquivalent: "")
                 item.target = self; item.representedObject = action; menu.addItem(item)

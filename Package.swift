@@ -11,6 +11,7 @@ var targets: [Target] = [
     .executableTarget(name: "OilFind", dependencies: includesExtension ? ["OilFindApp", "OilFindPro"] : ["OilFindApp"],
                       swiftSettings: includesExtension ? [] : [.define("OILFIND_FREE_BUILD")]),
     .executableTarget(name: "oilfind-cli", dependencies: ["OilFindCore"]),
+    .executableTarget(name: "oilfind-mcp"),
     .testTarget(name: "OilFindCoreTests", dependencies: ["OilFindCore", "COilFind"]),
     .testTarget(name: "OilFindUITests", dependencies: ["OilFindApp", "OilFindCore"])
 ]
@@ -25,7 +26,7 @@ if includesExtension {
 let package = Package(
     name: "OilFind",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "OilFindCore", targets: ["OilFindCore"]), .library(name: "OilFindApp", targets: ["OilFindApp"]), .executable(name: "oilfind-cli", targets: ["oilfind-cli"])],
+    products: [.library(name: "OilFindCore", targets: ["OilFindCore"]), .library(name: "OilFindApp", targets: ["OilFindApp"]), .executable(name: "oilfind-cli", targets: ["oilfind-cli"]), .executable(name: "oilfind-mcp", targets: ["oilfind-mcp"])],
     targets: targets,
     swiftLanguageVersions: [.v5]
 )

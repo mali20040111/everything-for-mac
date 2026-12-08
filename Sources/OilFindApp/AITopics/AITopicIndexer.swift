@@ -9,13 +9,26 @@ public struct AITopicLocations {
     public var workbuddy: URL
     public var antigravity: URL
     public var harness: URL
-    public init(home: URL, codex: URL? = nil, claude: URL? = nil, workbuddy: URL? = nil, antigravity: URL? = nil, harness: URL? = nil) {
+    public var cursor: URL
+    public var opencode: URL
+    public init(home: URL, codex: URL? = nil, claude: URL? = nil, workbuddy: URL? = nil,
+                antigravity: URL? = nil, harness: URL? = nil, cursor: URL? = nil, opencode: URL? = nil) {
         self.codex = codex ?? home.appendingPathComponent(".codex")
         self.claude = claude ?? home.appendingPathComponent(".claude")
         claudeDesktop = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
         self.workbuddy = workbuddy ?? home.appendingPathComponent(".workbuddy")
         self.antigravity = antigravity ?? home.appendingPathComponent(".gemini/antigravity")
         self.harness = harness ?? home.appendingPathComponent(".dsh")
+        self.cursor = cursor ?? home.appendingPathComponent("Library/Application Support/Cursor")
+        let defaultOpenCode = home.appendingPathComponent(".local/share/opencode")
+        let fallbackOpenCode = home.appendingPathComponent("Library/Application Support/opencode")
+        if let opencode {
+            self.opencode = opencode
+        } else if FileManager.default.fileExists(atPath: defaultOpenCode.path) || !FileManager.default.fileExists(atPath: fallbackOpenCode.path) {
+            self.opencode = defaultOpenCode
+        } else {
+            self.opencode = fallbackOpenCode
+        }
     }
     public static var local: AITopicLocations {
         let environment = ProcessInfo.processInfo.environment
@@ -24,7 +37,9 @@ public struct AITopicLocations {
                      claude: environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
                      workbuddy: environment["WORKBUDDY_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
                      antigravity: environment["ANTIGRAVITY_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     harness: environment["DSH_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) })
+                     harness: environment["DSH_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
+                     cursor: environment["CURSOR_DATA_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
+                     opencode: environment["OPENCODE_DATA_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) })
     }
 }
 
@@ -284,7 +299,7 @@ public final class AITopicIndexer {
             }
         }
         progress()
-        for provider in [AITopicProvider.workbuddy, .antigravity, .harness] where providers.contains(provider) {
+        for provider in [AITopicProvider.workbuddy, .antigravity, .harness, .cursor, .opencode] where providers.contains(provider) {
             do { try runExternalImporter(provider, metadataOnly: true, progress: progress) }
             catch is CancellationError { throw CancellationError() }
             catch { completeProviders.remove(provider); metadataFailures[provider] = error }
@@ -297,6 +312,8 @@ public final class AITopicIndexer {
         case .workbuddy: try WorkBuddyTopicImporter(index: index, root: locations.workbuddy, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         case .antigravity: try AntigravityTopicImporter(index: index, root: locations.antigravity, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         case .harness: try HarnessTopicImporter(index: index, root: locations.harness, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        case .cursor: try CursorTopicImporter(index: index, root: locations.cursor, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        case .opencode: try OpenCodeTopicImporter(index: index, root: locations.opencode, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         default: break
         }
     }
@@ -320,7 +337,7 @@ public final class AITopicIndexer {
             guard try claudeTranscripts(shouldYield: shouldYield, progress: progress) else { return false }
         case .codex:
             guard try codexTranscripts(shouldYield: shouldYield, progress: progress) else { return false }
-        case .workbuddy, .antigravity, .harness:
+        case .workbuddy, .antigravity, .harness, .cursor, .opencode:
             try runExternalImporter(provider, metadataOnly: false, progress: progress)
             activeHistoryProviders.remove(provider)
         }
@@ -401,6 +418,7 @@ public final class AITopicIndexer {
         var result: [AITopic] = []
         var nextRows: [String: CodexMetadataCacheEntry] = [:]
         var pendingUpserts: [AITopic] = []
+        var newStateSessions: [String] = []
         func flushPendingUpserts() throws {
             guard !pendingUpserts.isEmpty else { return }
             let count = pendingUpserts.count
@@ -411,6 +429,7 @@ public final class AITopicIndexer {
         while try s.next() {
             try checkCancellation()
             lastCodexDiscoveryMetrics.codexMetadataRowsRead += 1
+            if reusableRows["codex:" + s.text(0)] == nil { newStateSessions.append(s.text(0)) }
             if ["subagent", "guardian_review"].contains(s.text(7)) || s.text(8).contains("subagent") || s.text(8).contains("guardian") { continue }
             let id = s.text(0), sourceTitle = s.text(1), project = s.text(2), modified = s.double(3)
             let transcript = s.text(4), archived = s.int(5), sourceExcerpt = s.text(6)
@@ -436,6 +455,7 @@ public final class AITopicIndexer {
                 progress()
             }
         }
+        try index.rememberCodexSessions(newStateSessions, source: locations.codex.standardizedFileURL.path)
         try flushPendingUpserts()
         if result.count % 100 != 0 { progress() }
         try checkCancellation()
@@ -644,7 +664,10 @@ public final class AITopicIndexer {
             }
         }
         guard let id = header.sessionID, !header.isSubagent, !plan.imported.contains(id) else { return }
-        let inMetadata = topics["codex:" + id] != nil
+        let inMetadata = metadataTopicKeys[.codex]?.contains("codex:" + id) == true
+        if plan.hasMetadata && !inMetadata {
+            if try index.wasCodexStateSession(id, source: locations.codex.standardizedFileURL.path) { return }
+        }
         let persisted = try index.topic("codex:" + id)
         var topic = topics["codex:" + id] ?? persisted ?? AITopic(id: id, provider: .codex, title: "", project: header.project, modified: Self.modified(url), transcript: url.path, archived: url.path.contains("/archived_sessions/"))
         topic.modified = max(topic.modified, Self.modified(url))

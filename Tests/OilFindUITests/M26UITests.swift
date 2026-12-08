@@ -171,7 +171,7 @@ extension M26UITests {
         XCTAssertTrue(window.makeFirstResponder(field))
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
         editor.insertText(" .LOG, js , .css log  ", replacementRange: NSRange(location: 0, length: 0))
-        XCTAssertNil(defaults.stringArray(forKey: "excludedExtensions"))
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?["excludedExtensions"])
         editor.breakUndoCoalescing()
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         XCTAssertTrue(field.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))

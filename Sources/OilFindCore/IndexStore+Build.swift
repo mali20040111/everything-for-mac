@@ -34,7 +34,6 @@ extension IndexStore {
         for i in 0..<scan.count { off[i+1] = off[i] + lengths[i] }
         let rawLen = Int(off[scan.count])
 
-        _ = Pinyin.shared
         var altBuffers = Array(repeating: AltBuildBuffer(), count: workerCount)
         altBuffers.withUnsafeMutableBufferPointer { outputs in
             DispatchQueue.concurrentPerform(iterations: workerCount) { worker in

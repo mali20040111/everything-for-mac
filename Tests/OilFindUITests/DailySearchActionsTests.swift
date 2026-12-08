@@ -33,14 +33,40 @@ final class DailySearchActionsTests: XCTestCase {
         XCTAssertFalse(snapshotController.searchField.hasRecentQueries)
         XCTAssertEqual(controller.searchField.text, "")
         let menu = controller.recentMenu()
-        let reuse = try XCTUnwrap(menu.items.first)
+        let reuse = try XCTUnwrap(menu.items.first { $0.representedObject as? String == "report" })
         XCTAssertEqual(reuse.title, "report")
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(reuse.action), to: reuse.target, from: reuse))
         XCTAssertEqual(controller.searchField.text, "report")
         let clear = try XCTUnwrap(menu.items.last)
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(clear.action), to: clear.target, from: clear))
         XCTAssertTrue(recent.entries.isEmpty)
-        XCTAssertFalse(controller.searchField.hasRecentQueries)
+        XCTAssertTrue(controller.searchField.hasRecentQueries, "Saved searches remain available after clearing history")
+    }
+
+    func testPreviewIsCreatedOnFirstUseAndReusedWhenReopened() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("example".utf8).write(to: root.appendingPathComponent("sample.txt"))
+        let config = IndexConfig(rootPath: root.path)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+        let controller = SearchViewController(snapshot: true)
+        try controller.prepareSnapshot(state: "results", query: "sample.txt", options: .init(), store: store, selection: 0)
+        func panes() -> [PreviewPane] { controller.view.subviews.compactMap { $0 as? PreviewPane } }
+        XCTAssertTrue(panes().isEmpty)
+        controller.setPreviewPaneVisible(true)
+        controller.viewDidLayout()
+        let pane = try XCTUnwrap(panes().first)
+        XCTAssertFalse(pane.isHidden)
+        controller.setPreviewPaneVisible(false)
+        controller.viewDidLayout()
+        XCTAssertTrue(pane.isHidden)
+        controller.setPreviewPaneVisible(true)
+        controller.viewDidLayout()
+        XCTAssertEqual(panes().count, 1)
+        XCTAssertTrue(panes().first === pane)
+        XCTAssertFalse(pane.isHidden)
     }
 
     func testFolderContextActionScopesTheNextSearch() throws {

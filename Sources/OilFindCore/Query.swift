@@ -177,6 +177,11 @@ public enum Matcher {
     case folderName([UInt8])
     case size(ClosedRange<UInt64>)
     case modified(ClosedRange<UInt32>)
+    case depth(ClosedRange<UInt8>)
+    case nameLength(ClosedRange<Int>)
+    case parent(needle: [UInt8])
+    case wholeWord(needle: [UInt8])
+    case wholeName(needle: [UInt8])
 }
 private func extKey(_ s: String) -> UInt64? {
     let b = Array(s.lowercased().utf8); guard (1...8).contains(b.count), b.allSatisfy({ $0 < 128 }) else { return nil }
@@ -198,6 +203,25 @@ private func parseMatcher(_ body: String, now: Date, home: String, diagnostic: i
         case "folder": return value.isEmpty ? .foldersOnly : .folderName(Array(value.lowercased().utf8))
         case "size": if let range = parseSize(value) { return .size(range) }; diagnostic = QueryDiagnostic(kind: .size)
         case "dm": if let range = parseDate(value, now: now) { return .modified(range) }; diagnostic = QueryDiagnostic(kind: .date)
+        case "depth":
+            if let range = parseUIntRange(value, maxBound: UInt64(UInt8.max)) {
+                return .depth(UInt8(range.lowerBound)...UInt8(range.upperBound))
+            }
+            diagnostic = QueryDiagnostic(kind: .size)
+        case "len":
+            if let range = parseUIntRange(value, maxBound: UInt64(Int32.max)) {
+                return .nameLength(Int(range.lowerBound)...Int(range.upperBound))
+            }
+            diagnostic = QueryDiagnostic(kind: .size)
+        case "parent":
+            let cleaned = value.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            if !cleaned.isEmpty { return .parent(needle: Array(cleaned.utf8)) }
+        case "ww", "wholeword":
+            let folded = value.lowercased()
+            if !folded.isEmpty { return .wholeWord(needle: Array(folded.utf8)) }
+        case "wfn", "wholefilename":
+            let folded = value.lowercased()
+            if !folded.isEmpty { return .wholeName(needle: Array(folded.utf8)) }
         case "path": return .path(components: pathComponents(value.lowercased(), home: home))
         case "case": return .name(needle: Array(value.utf8), caseSensitive: true)
         case "regex":
@@ -229,6 +253,12 @@ private func parseBytes(_ s: String) -> UInt64? {
     return UInt64(exactly: value.rounded(.towardZero))
 }
 private func parseSize(_ s: String) -> ClosedRange<UInt64>? {
+    if s.hasPrefix(">="), let n = parseBytes(String(s.dropFirst(2))) {
+        return checkedRange(n, UInt64.max)
+    }
+    if s.hasPrefix("<="), let n = parseBytes(String(s.dropFirst(2))) {
+        return checkedRange(0, n)
+    }
     if s.hasPrefix(">"), let n = parseBytes(String(s.dropFirst())) {
         let (lower, overflow) = n.addingReportingOverflow(1)
         guard !overflow else { return nil }
@@ -243,6 +273,20 @@ private func parseSize(_ s: String) -> ClosedRange<UInt64>? {
         return checkedRange(a, b)
     }
     if let n = parseBytes(s) { return checkedRange(n, n) }
+    return nil
+}
+private func parseUIntRange(_ s: String, maxBound: UInt64) -> ClosedRange<UInt64>? {
+    if s.hasPrefix(">="), let n = UInt64(s.dropFirst(2)), n <= maxBound { return checkedRange(n, maxBound) }
+    if s.hasPrefix("<="), let n = UInt64(s.dropFirst(2)) { return checkedRange(0, min(n, maxBound)) }
+    if s.hasPrefix(">"), let n = UInt64(s.dropFirst()), n < maxBound { return checkedRange(n + 1, maxBound) }
+    if s.hasPrefix("<"), let n = UInt64(s.dropFirst()), n > 0 { return checkedRange(0, min(n - 1, maxBound)) }
+    if let r = s.range(of: ".."), let a = UInt64(s[..<r.lowerBound]), let b = UInt64(s[r.upperBound...]), a <= maxBound {
+        return checkedRange(a, min(b, maxBound))
+    }
+    if let r = s.range(of: "-"), r.lowerBound > s.startIndex, let a = UInt64(s[..<r.lowerBound]), let b = UInt64(s[r.upperBound...]), a <= maxBound {
+        return checkedRange(a, min(b, maxBound))
+    }
+    if let n = UInt64(s), n <= maxBound { return checkedRange(n, n) }
     return nil
 }
 private func checkedRange<T: Comparable>(_ lower: T, _ upper: T) -> ClosedRange<T>? {

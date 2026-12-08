@@ -136,7 +136,8 @@ public final class IndexManager {
                                 let path = loaded.path(UInt32(i))
                                 if !bucket.examples.contains(path) { bucket.examples.append(path) }
                             }
-                            changed = loaded.remove(UInt32(i)) || changed
+                            _ = loaded.remove(UInt32(i))
+                            changed = true
                         }
                         loaded.coverage.buckets[.fileType] = bucket
                         if changed { loaded.version &+= 1 }
@@ -170,7 +171,6 @@ public final class IndexManager {
                         self.locked { self.currentStore = s; self.hashMs = 0 }
                         self.saveQueue.sync { self.savedStore = s; self.savedVersion = rootChanged ? UInt64.max : s.version; self.savedMetadataVersion = rootChanged ? UInt64.max : s.metadataVersion }
                         self.setState(.ready); self.notifyIndex(replaced: true)
-                        DispatchQueue.global(qos: .utility).async { _ = Pinyin.shared }
                         self.onBeforeLoadedHashBuild?()
                         let begin = CFAbsoluteTimeGetCurrent()
                         let built = s.makeHash()
@@ -181,8 +181,8 @@ public final class IndexManager {
                         self.locked { self.updater = updater }
                         self.startWatcher(s, token: token); self.startTimer()
                         self.scanLatestConfigIfNeeded()
-                        if UInt64(Date().timeIntervalSince1970) > s.scanFinishedAt + 7*86400 {
-                            self.eventQueue.asyncAfter(deadline: .now()+60) { [weak self] in if let self, self.valid(token) { self.rescan() } }
+                        if s.scanFinishedAt < UInt64(Date().timeIntervalSince1970) - 7*86400 {
+                            self.eventQueue.asyncAfter(deadline: .now()+60) { [weak self = self] in if let self, self.valid(token) { self.rescan() } }
                         }
                     }
                 } else {
@@ -238,7 +238,7 @@ public final class IndexManager {
                     if self.unresolvedLossCursor == nil { self.unresolvedLossCursor = self.store.map { store in store.read { store.lastEventId } } ?? startId }
                     _ = self.adoptScanWatcher(token: token)
                     self.recoveryRescanPending = true
-                    self.eventQueue.asyncAfter(deadline: .now() + 60) { [weak self] in
+                    self.eventQueue.asyncAfter(deadline: .now() + 60) { [weak self = self] in
                         guard let self, self.valid(token) else { return }; self.startPendingRecovery()
                     }
                 } else {
@@ -278,7 +278,6 @@ public final class IndexManager {
                 DispatchQueue.main.async { callback?(batch) }
             }
             self.setState(.ready); self.notifyIndex(replaced: true)
-            DispatchQueue.global(qos: .utility).async { _ = Pinyin.shared }
             if !adopted { self.startWatcher(installed, token: token) }
             self.saveNow(); self.startTimer()
             self.scanLatestConfigIfNeeded()

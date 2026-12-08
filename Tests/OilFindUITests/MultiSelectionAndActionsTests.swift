@@ -370,6 +370,7 @@ final class MultiSelectionAndActionsTests: XCTestCase {
             return true
         }
         controller.hidePanel = { done.fulfill() }
+        defer { controller.hidePanel = nil }
 
         XCTAssertTrue(controller.handleKey(key(36)))
         wait(for: [done], timeout: 3)

@@ -4,7 +4,10 @@ import COilFind
 
 public enum IndexPersistenceError: Error { case noSpace, io(Int32) }
 extension IndexStore {
-    private var fileLength: Int { 256 + rootPath.utf8.count + (count+1)*4 + count*4*3 + count*3 + namesLen + (altCount+1)*4 + altCount*4 + altLen }
+    // Counts are bounded to the file format's 32-bit limits on our 64-bit targets.
+    private static func fileLength(root: Int, count: Int, names: Int, alternatives: Int, keys: Int, coverage: Int) -> Int {
+        256 + root + (count + 1) * 4 + count * 15 + names + (alternatives + 1) * 4 + alternatives * 4 + keys + coverage
+    }
     public func save(to path: String) throws {
         try read { try saveLocked(to: path) }
     }
@@ -17,10 +20,13 @@ extension IndexStore {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         var fs = statfs()
         if statfs(dir, &fs) != 0 { throw IndexPersistenceError.io(errno) }
+        let fileLength = Self.fileLength(root: rootPath.utf8.count, count: count, names: namesLen, alternatives: altCount, keys: altLen, coverage: coverageData.count)
         if UInt64(fs.f_bavail) * UInt64(fs.f_bsize) < UInt64(fileLength) * 2 { throw IndexPersistenceError.noSpace }
-        let tmp = path + ".tmp.\(getpid())"
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
+        let tmp = path + ".tmp." + UUID().uuidString
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         if fd < 0 { throw IndexPersistenceError.io(errno) }
+        // Bypass OS page cache when persisting large index files to avoid evicting hot data.
+        _ = fcntl(fd, F_NOCACHE, 1)
         defer { close(fd); unlink(tmp) }
         func writeBytes(_ pointer: UnsafeRawPointer, _ length: Int) throws {
             var offset = 0
@@ -50,60 +56,58 @@ extension IndexStore {
         if rename(tmp, path) != 0 { throw IndexPersistenceError.io(errno) }
     }
     public static func load(from path: String) -> IndexStore? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe), data.count >= 256 else { return nil }
-        return data.withUnsafeBytes { raw -> IndexStore? in
-            let p = raw.bindMemory(to: UInt8.self)
-            guard p.prefix(8).elementsEqual(Array("SIFTIDX\0".utf8)) else { return nil }
-            func u32(_ at: Int) -> UInt32 { (0..<4).reduce(0) { $0 | UInt32(p[at+$1]) << ($1*8) } }
-            func u64(_ at: Int) -> UInt64 { (0..<8).reduce(0) { $0 | UInt64(p[at+$1]) << ($1*8) } }
-            guard (u32(8) == 2 || u32(8) == 3), p[112] <= 1 else { return nil }
-            guard let count = Int(exactly: u32(12)),
-                  let namesLen = Int(exactly: u64(16)),
-                  let altCount = Int(exactly: u32(24)),
-                  let rootLen = Int(exactly: u32(28)),
-                  let altLen = Int(exactly: u64(32)) else { return nil }
-            guard count > 0, count <= 20_000_000, rootLen < 4096, altCount <= 40_000_000,
-                  namesLen <= Int(UInt32.max), altLen <= Int(UInt32.max) else { return nil }
-            func multiplied(_ lhs: Int, _ rhs: Int) -> Int? {
-                let (value, overflow) = lhs.multipliedReportingOverflow(by: rhs)
-                return overflow ? nil : value
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 256 else { return nil }
+
+        // Read directly into the mutable columns used by searches and FSEvents.
+        func readBytes(_ destination: UnsafeMutableRawPointer, _ length: Int) -> Bool {
+            var offset = 0
+            while offset < length {
+                let n = Darwin.read(fd, destination.advanced(by: offset), min(length - offset, Int(Int32.max)))
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return false }
+                offset += n
             }
-            var expected = 256
-            func addExpected(_ value: Int) -> Bool {
-                let (sum, overflow) = expected.addingReportingOverflow(value)
-                guard !overflow else { return false }
-                expected = sum
-                return true
-            }
-            guard let nameOffBytes = multiplied(count + 1, 4),
-                  let entryWordBytes = multiplied(count, 12),
-                  let entryFlagBytes = multiplied(count, 3),
-                  let altOffBytes = multiplied(altCount + 1, 4),
-                  let altOwnerBytes = multiplied(altCount, 4),
-                  addExpected(rootLen), addExpected(nameOffBytes), addExpected(entryWordBytes),
-                  addExpected(entryFlagBytes), addExpected(namesLen), addExpected(altOffBytes),
-                  addExpected(altOwnerBytes), addExpected(altLen) else { return nil }
-            let coverageLength = u32(8) == 3 ? Int(u32(116)) : 0
-            guard coverageLength <= 200_000, addExpected(coverageLength) else { return nil }
-            guard expected == data.count else { return nil }
-            var pos = 256
-            let root = String(decoding: p[pos..<(pos+rootLen)], as: UTF8.self); pos += rootLen
+            return true
+        }
+        var header = [UInt8](repeating: 0, count: 256)
+        guard header.withUnsafeMutableBytes({ readBytes($0.baseAddress!, $0.count) }),
+              header.prefix(8).elementsEqual("SIFTIDX\0".utf8) else { return nil }
+        return header.withUnsafeBytes { raw -> IndexStore? in
+            func u32(_ at: Int) -> UInt32 { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt32.self)) }
+            func u64(_ at: Int) -> UInt64 { UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt64.self)) }
+            let format = u32(8), count = Int(u32(12)), altCount = Int(u32(24)), rootLen = Int(u32(28))
+            let coverageLength = format == 3 ? Int(u32(116)) : 0
+            guard format == 2 || format == 3, header[112] <= 1,
+                  count > 0, count <= 20_000_000, altCount <= 40_000_000, rootLen < 4096,
+                  u64(16) <= UInt32.max, u64(32) <= UInt32.max, coverageLength <= 200_000 else { return nil }
+            let namesLen = Int(u64(16)), altLen = Int(u64(32))
+            guard fileLength(root: rootLen, count: count, names: namesLen, alternatives: altCount, keys: altLen, coverage: coverageLength) == info.st_size else { return nil }
+            var root = [UInt8](repeating: 0, count: rootLen)
+            guard root.isEmpty || root.withUnsafeMutableBytes({ readBytes($0.baseAddress!, $0.count) }) else { return nil }
             let homeIndex = u32(104), deletedCount = u32(108)
-            let caseSensitiveNames = p[112] == 1
-            let s = IndexStore(rootPath: root, count: count, namesLen: namesLen, altCount: altCount, altLen: altLen, fingerprint: u64(48), homeIndex: homeIndex, finishedAt: u64(56), caseSensitiveNames: caseSensitiveNames)
-            func copy(_ dst: UnsafeMutableRawPointer, _ n: Int) { if n > 0 { memcpy(dst, p.baseAddress!.advanced(by: pos), n) }; pos += n }
-            copy(s.nameOff, (count+1)*4); copy(s.parent, count*4); copy(s.sizeC, count*4); copy(s.mtime, count*4)
-            copy(s.flags, count); copy(s.depth, count); copy(s.kind, count); copy(s.names, namesLen)
-            copy(s.altOff, (altCount+1)*4); copy(s.altOwner, altCount*4); copy(s.altNames, altLen)
+            let s = IndexStore(rootPath: String(decoding: root, as: UTF8.self), count: count, namesLen: namesLen,
+                               altCount: altCount, altLen: altLen, fingerprint: u64(48), homeIndex: homeIndex,
+                               finishedAt: u64(56), caseSensitiveNames: header[112] == 1)
+            guard readBytes(s.nameOff, (count + 1) * 4), readBytes(s.parent, count * 4),
+                  readBytes(s.sizeC, count * 4), readBytes(s.mtime, count * 4),
+                  readBytes(s.flags, count), readBytes(s.depth, count), readBytes(s.kind, count),
+                  readBytes(s.names, namesLen), readBytes(s.altOff, (altCount + 1) * 4),
+                  readBytes(s.altOwner, altCount * 4), readBytes(s.altNames, altLen) else { return nil }
             if coverageLength > 0 {
-                guard let coverage = try? JSONDecoder().decode(CoverageStats.self, from: Data(p[pos..<(pos + coverageLength)])),
+                var bytes = Data(count: coverageLength)
+                guard bytes.withUnsafeMutableBytes({ readBytes($0.baseAddress!, $0.count) }),
+                      let coverage = try? JSONDecoder().decode(CoverageStats.self, from: bytes),
                       coverage.buckets.values.allSatisfy({ $0.examples.count <= 5 && $0.examples.allSatisfy { $0.utf8.count <= 4096 } }) else { return nil }
                 s.coverage = coverage
             }
-            guard sift_validate_index(s.nameOff, s.parent, s.kind, count, namesLen, s.altOff, s.altOwner, altCount, altLen, homeIndex, deletedCount) != 0 else { return nil }
+            guard sift_validate_index(s.nameOff, s.parent, s.kind, s.flags, count, namesLen, s.altOff, s.altOwner, altCount, altLen, homeIndex, deletedCount) != 0 else { return nil }
             s.scopeFingerprint = u64(120)
             s.lastEventId = u64(40); s.deletedCount = deletedCount; s.liveCount = count - Int(deletedCount)
-            s.fsEventsUUID = String(decoding: p[64..<104].prefix(while: { $0 != 0 }), as: UTF8.self)
+            s.fsEventsUUID = String(decoding: header[64..<104].prefix(while: { $0 != 0 }), as: UTF8.self)
             return s
         }
     }

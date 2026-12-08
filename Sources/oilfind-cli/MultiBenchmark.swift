@@ -28,7 +28,6 @@ func multiBenchmark(db: String, args: [String]) {
     let sources = [SearchSource(id: "startup", displayName: "Startup", isOnline: true, store: internalStore)] + (1...2).map {
         SearchSource(id: "drive-\($0)", displayName: "Drive \($0)", isOnline: $0 == 1, store: synthetic(externalCount, root: "/Volumes/Drive\($0)"))
     }
-    _ = Pinyin.shared
     #if DEBUG
     print("configuration=DEBUG (unoptimized; release acceptance remains unmeasured)")
     #else

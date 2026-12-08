@@ -17,7 +17,7 @@ func report(_ store: IndexStore, scanSeconds: Double? = nil, loadSeconds: Double
     let hidden = (0..<count).reduce(0) { $0 + (store.flags[$1] & SiftFlag.hidden != 0 ? 1 : 0) }
     print("entries=\(count) directories=\(dirs)")
     if let t = scanSeconds { print(String(format: "scan=%.3fs rate=%.0f entries/s", t, Double(count)/max(t,0.001))) }
-    if let t = loadSeconds { print(String(format: "load=%.3fs", t)) }
+    if let t = loadSeconds { print(String(format: "load=%.6fs", t)) }
     print(String(format: "arrays=%d bytes bytes/entry=%.2f altKeys=%d", store.allocatedBytes, Double(store.allocatedBytes)/Double(max(count,1)), store.altCount))
     print("nameOff=\((store.capacity+1)*4) parent=\(store.capacity*4) sizeC=\(store.capacity*4) mtime=\(store.capacity*4) flags=\(store.capacity) depth=\(store.capacity) kind=\(store.capacity) names=\(store.namesCapacity) altOff=\((store.altCapacity+1)*4) altOwner=\(store.altCapacity*4) altNames=\(store.altNamesCapacity)")
     print("hashTable=\(store.tableCapacity * 4) bytes capacity=\(store.tableCapacity) ready=\(store.hashReady)")
@@ -32,10 +32,6 @@ let db = option("--db", fallback: dbDefault)
 let searchQueue = DispatchQueue(label: "oilfind-cli.search", qos: .userInteractive)
 func runSearch(_ query: Query, options: SearchOptions = SearchOptions(), in store: IndexStore, previous: SearchResult? = nil) -> SearchResult? {
     searchQueue.sync { Searcher.search(query, options: options, in: store, previous: previous) }
-}
-func warmPinyin(output: Bool = false) {
-    let began = CFAbsoluteTimeGetCurrent(); _ = Pinyin.shared
-    if output { print(String(format: "pinyin init: %.3f ms", (CFAbsoluteTimeGetCurrent() - began) * 1000)) }
 }
 func fullScope(_ config: inout IndexConfig) {
     if args.contains("--full") {
@@ -161,7 +157,6 @@ case "stats", "search", "typing", "bench":
     }
     if command == "typing" {
         guard args.count > 1, !args[1].hasPrefix("--") else { fputs("usage: oilfind-cli typing TEXT [--db PATH] [--no-cache]\n", stderr); exit(2) }
-        warmPinyin(output: true)
         _ = typing(args[1], in: store, useCache: !args.contains("--no-cache"), output: true)
         break
     }
@@ -180,7 +175,6 @@ case "stats", "search", "typing", "bench":
         }
         print(String(format: "total=%d elapsed=%.3fms", result.total, result.elapsedMs))
     } else {
-        warmPinyin()
         let queries = ["a", "e", "re", "log", "readme", "file:readme", "folder:src", "package.json", "*.pdf", "ext:png", "wd", "xm", "文档", "项目", "src/", "~/Library/", "/System/", "/private/", "kind:image", "~/Desktop/ png", "readme !node_modules", "jpg|png size:>1mb", "dm:7d ext:md", "regex:^IMG_\\d+", ""]
         print("query\tcount\tmin_ms\tmedian_ms\tp95_ms")
         for q in queries {

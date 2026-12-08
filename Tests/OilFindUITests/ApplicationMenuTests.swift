@@ -32,7 +32,7 @@ final class ApplicationMenuTests: XCTestCase {
         let first = plain.makeMenu(), second = extended.makeMenu()
         XCTAssertEqual(first.items.map(\.title), second.items.map(\.title))
         XCTAssertEqual(first.items.map(\.isHidden), second.items.map(\.isHidden))
-        let settings = first.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) }!
+        let settings = first.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) && $0.keyEquivalent == "," }!
         XCTAssertEqual(first.items[settings + 1].title, L10n.text("update.check"))
     }
 
@@ -40,7 +40,7 @@ final class ApplicationMenuTests: XCTestCase {
         _ = NSApplication.shared
         let ext = Extension(), delegate = AppDelegate(appExtension: ext)
         let menu = delegate.makeMenu()
-        let settings = try XCTUnwrap(menu.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) })
+        let settings = try XCTUnwrap(menu.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) && $0.keyEquivalent == "," })
         let supplied = menu.items[settings + 1]
         XCTAssertEqual(supplied.title, "扩展设置…")
         menu.performActionForItem(at: settings + 1)
@@ -59,7 +59,7 @@ final class ApplicationMenuTests: XCTestCase {
         defer { L10n.setLanguage(original, in: defaults); L10n.snapshotChinese = snapshot; defaults.removePersistentDomain(forName: name) }
         L10n.setLanguage(.chinese, in: defaults)
         let ext = Extension(), delegate = AppDelegate(appExtension: ext), menu = delegate.makeMenu()
-        let settings = try XCTUnwrap(menu.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) })
+        let settings = try XCTUnwrap(menu.items.firstIndex { $0.action == #selector(AppDelegate.showSettings) && $0.keyEquivalent == "," })
         L10n.setLanguage(.english, in: defaults)
         XCTAssertEqual(menu.items[settings].title, "Settings…")
         XCTAssertEqual(menu.items[settings + 1].title, "Extension Settings…")

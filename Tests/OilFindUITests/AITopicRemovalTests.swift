@@ -3,7 +3,7 @@ import XCTest
 @testable import OilFindApp
 
 final class AITopicRemovalTests: XCTestCase {
-    func testLegacyHarnessCacheIsHiddenReadOnlyAndPurgedByWriterOpen() throws {
+    func testExistingHarnessCacheSurvivesReaderAndWriterReopen() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("oilfind-topic-removal-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -21,26 +21,26 @@ final class AITopicRemovalTests: XCTestCase {
         }
 
         let legacy = try AITopicIndex(url: url, readOnly: true)
-        XCTAssertEqual(try legacy.count(), 0)
-        XCTAssertTrue(try legacy.search("").topics.isEmpty)
-        XCTAssertNil(try legacy.topic("harness:legacy"))
+        XCTAssertEqual(try legacy.count(), 1)
+        XCTAssertEqual(try legacy.search("").topics.map(\.provider), [.harness])
+        XCTAssertEqual(try legacy.topic("harness:legacy")?.title, "legacy harness topic")
         let beforeCleanup = try AITopicSQL(url, readOnly: true)
         let staleRows = try beforeCleanup.prepare("SELECT count(*) FROM topics WHERE provider='harness'")
         _ = try staleRows.next()
         XCTAssertEqual(staleRows.int(0), 1)
 
-        let cleaned = try AITopicIndex(url: url)
-        XCTAssertEqual(try cleaned.count(), 0)
-        XCTAssertNil(try cleaned.topic("harness:legacy"))
-        let remainingRows = try cleaned.sql.prepare("SELECT count(*) FROM topics WHERE provider='harness'")
+        let reopened = try AITopicIndex(url: url)
+        XCTAssertEqual(try reopened.count(), 1)
+        XCTAssertEqual(try reopened.topic("harness:legacy")?.provider, .harness)
+        let remainingRows = try reopened.sql.prepare("SELECT count(*) FROM topics WHERE provider='harness'")
         _ = try remainingRows.next()
-        XCTAssertEqual(remainingRows.int(0), 0)
+        XCTAssertEqual(remainingRows.int(0), 1)
 
         let suite = "oilfind-topic-removal-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "aiTopicsProvider.harness.enabled")
         let manager = AITopicManager(defaults: defaults, detectProviders: { [] })
-        XCTAssertTrue(manager.enabledProviders.isEmpty)
+        XCTAssertEqual(manager.enabledProviders, [.harness])
     }
 }

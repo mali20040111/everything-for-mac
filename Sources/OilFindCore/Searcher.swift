@@ -61,7 +61,7 @@ private struct DriverNeedle {
 }
 
 private enum AtomTag: UInt8 {
-    case name, path, glob, regex, ext, noExtension, kind, filesOnly, foldersOnly, fileName, folderName, size, modified
+    case name, path, glob, regex, ext, noExtension, kind, filesOnly, foldersOnly, fileName, folderName, size, modified, depth, nameLength, parent, wholeWord, wholeName
 }
 private struct HotAtom {
     var tag: AtomTag
@@ -154,7 +154,7 @@ private final class SearchScratch {
     var positions: [Int] = []
     var candidates: [UInt32] = []
     var altHits: [SiftRanked] = []
-    var full: [UInt8] = [], initials: [UInt8] = [], path: [UInt8] = []
+    var path: [UInt8] = []
     var ranked: [SiftRanked] = [], heap: [SiftRanked] = []
     let scanOut = UnsafeMutablePointer<UInt32>.allocate(capacity: 4096)
     let scoreOut = UnsafeMutablePointer<Int32>.allocate(capacity: 4096)
@@ -162,7 +162,7 @@ private final class SearchScratch {
     let hist = UnsafeMutablePointer<UInt32>.allocate(capacity: scoreBuckets)
 
     init() {
-        full.reserveCapacity(1024); initials.reserveCapacity(1024); path.reserveCapacity(4096)
+        path.reserveCapacity(4096)
     }
     func prepare(streamCount: Int) {
         if streams.count < streamCount { streams.append(contentsOf: repeatElement([], count: streamCount - streams.count)) }
@@ -552,6 +552,11 @@ public enum Searcher {
                 case .folderName(let n): hot.tag = .folderName; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
                 case .size(let r): hot.tag = .size; hot.lower = r.lowerBound; hot.upper = r.upperBound
                 case .modified(let r): hot.tag = .modified; hot.lower = UInt64(r.lowerBound); hot.upper = UInt64(r.upperBound)
+                case .depth(let r): hot.tag = .depth; hot.lower = UInt64(r.lowerBound); hot.upper = UInt64(r.upperBound)
+                case .nameLength(let r): hot.tag = .nameLength; hot.lower = UInt64(max(0, r.lowerBound)); hot.upper = UInt64(max(0, r.upperBound))
+                case .parent(let n): hot.tag = .parent; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
+                case .wholeWord(let n): hot.tag = .wholeWord; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
+                case .wholeName(let n): hot.tag = .wholeName; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
                 }
                 plan.atoms.append(hot)
             }
@@ -585,6 +590,10 @@ public enum Searcher {
                 if atom.negated { needles.removeAll(); break }
                 if case .name(let n, let cs) = atom.matcher {
                     needles.append(DriverNeedle(bytes: n, scanAlt: !cs && (pinyin && n.allSatisfy { $0 < 128 } || n.contains { $0 >= 128 }), caseSensitive: cs))
+                } else if case .wholeWord(let n) = atom.matcher {
+                    needles.append(DriverNeedle(bytes: n, scanAlt: false, caseSensitive: false))
+                } else if case .wholeName(let n) = atom.matcher {
+                    needles.append(DriverNeedle(bytes: n, scanAlt: false, caseSensitive: false))
                 } else if case .glob(let p, let onPath) = atom.matcher, !onPath && clause.alternatives.count == 1 {
                     let part = p.split(whereSeparator: { $0 == 42 || $0 == 63 }).max { $0.count < $1.count }.map(Array.init) ?? []
                     if !part.isEmpty { needles.append(DriverNeedle(bytes: part, scanAlt: false)) }
@@ -950,12 +959,24 @@ public enum Searcher {
         case .foldersOnly: return store.kind[i] == 1 ? .hit : .miss
         case .size: let size = store.size(id); return size >= atom.lower && size <= atom.upper ? .hit : .miss
         case .modified: let time = UInt64(store.mtime[i]); return time >= atom.lower && time <= atom.upper ? .hit : .miss
+        case .depth: let d = UInt64(store.depth[i]); return d >= atom.lower && d <= atom.upper ? .hit : .miss
+        case .nameLength: let len = UInt64(store.nameOff[i + 1] - store.nameOff[i]); return len >= atom.lower && len <= atom.upper ? .hit : .miss
+        case .parent:
+            let p = store.parent[i]
+            if p == 0 {
+                if let last = plan.rootBytes.split(separator: 47).last {
+                    return Array(last).withUnsafeBufferPointer { sift_equals($0.baseAddress, $0.count, atom.bytes, atom.length, 0) != 0 ? .hit : .miss }
+                }
+                return .miss
+            }
+            let pname = store.nameBytes(p)
+            return sift_equals(pname.baseAddress, pname.count, atom.bytes, atom.length, 0) != 0 ? .hit : .miss
         default: break
         }
         let name = UnsafeBufferPointer(start: store.names.advanced(by: Int(store.nameOff[i])), count: Int(store.nameOff[i + 1] - store.nameOff[i]))
         switch atom.tag {
         case .name:
-            let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: atom.flag, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scratch: scratch, scoreNeeded: scoreNeeded)
+            let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: atom.flag, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scoreNeeded: scoreNeeded)
             if atom.excludesAncestors && !match.0 {
                 if atom.excludesRootAncestor || sift_has_ancestor(id, store.parent, store.names, store.nameOff, atom.bytes, atom.length) != 0 { return .hit }
                 if !atom.ascii {
@@ -972,7 +993,7 @@ public enum Searcher {
             return AtomMatch(matched: match.0, baseScore: match.1, needleLength: match.2)
         case .fileName, .folderName:
             if (atom.tag == .fileName) == (store.kind[i] == 1) { return .miss }
-            let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: false, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scratch: scratch, scoreNeeded: scoreNeeded)
+            let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: false, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scoreNeeded: scoreNeeded)
             return AtomMatch(matched: match.0, baseScore: match.1, needleLength: match.2)
         case .path:
             return matchPathHot(atom.components, atom.componentCount, id: id, store: store) ? .hit : .miss
@@ -1003,29 +1024,41 @@ public enum Searcher {
         case .noExtension:
             let dot = name.lastIndex(of: 46)
             return (dot == nil || dot == 0 || dot == name.count - 1) ? .hit : .miss
+        case .wholeWord:
+            let matched = sift_contains_whole_word(name.baseAddress, name.count, atom.bytes, atom.length, 0) != 0
+            return matched ? AtomMatch(matched: true, baseScore: scoreNeeded ? 700 : 0, needleLength: atom.length) : .miss
+        case .wholeName:
+            let matched = sift_equals(name.baseAddress, name.count, atom.bytes, atom.length, 0) != 0
+            return matched ? AtomMatch(matched: true, baseScore: scoreNeeded ? 1000 : 0, needleLength: atom.length) : .miss
         default: return .miss
         }
     }
 
-    private static func matchNameHot(_ name: UnsafeBufferPointer<UInt8>, needle: UnsafeBufferPointer<UInt8>, cs: Bool, ascii: Bool, id: UInt32, pinyin: Bool, store: IndexStore, scratch: SearchScratch, scoreNeeded: Bool) -> (Bool, Int, Int) {
+    private static func matchNameHot(_ name: UnsafeBufferPointer<UInt8>, needle: UnsafeBufferPointer<UInt8>, cs: Bool, ascii: Bool, id: UInt32, pinyin: Bool, store: IndexStore, scoreNeeded: Bool) -> (Bool, Int, Int) {
         let quality = scoreNeeded ? sift_match_quality(name.baseAddress, name.count, needle.baseAddress, needle.count, cs ? 1 : 0) : (sift_contains(name.baseAddress, name.count, needle.baseAddress, needle.count, cs ? 1 : 0) != 0 ? 1 : 0)
         if quality > 0 { return (true, scoreNeeded ? Int(quality) * 200 + 200 : 0, needle.count) }
         if cs || !name.contains(where: { $0 >= 128 }) { return (false, 0, 0) }
-        if pinyin && ascii && Pinyin.shared.keys(for: name, full: &scratch.full, initials: &scratch.initials) {
-            let full = scratch.full.withUnsafeBufferPointer { sift_contains($0.baseAddress, $0.count, needle.baseAddress, needle.count, 0) != 0 }
-            let initials = scratch.initials.withUnsafeBufferPointer { sift_contains($0.baseAddress, $0.count, needle.baseAddress, needle.count, 0) != 0 }
-            if full || initials {
-                let prefix = scratch.full.withUnsafeBufferPointer { sift_has_prefix($0.baseAddress, $0.count, needle.baseAddress, needle.count, 0) != 0 } || scratch.initials.withUnsafeBufferPointer { sift_has_prefix($0.baseAddress, $0.count, needle.baseAddress, needle.count, 0) != 0 }
-                return (true, scoreNeeded ? (prefix ? 500 : 350) : 0, needle.count)
+        guard !ascii || pinyin else { return (false, 0, 0) }
+        let first = lowerBound(store.altOwner, store.altCount, id)
+        let end = lowerBound(store.altOwner, store.altCount, id &+ 1)
+        // A Han name stores full pinyin and initials first, then an optional Unicode key.
+        // Other names may have a single Unicode key, which is not a pinyin match.
+        if ascii && end - first < 2 { return (false, 0, 0) }
+        let limit = ascii ? first + 2 : end
+        var matched = false
+        for key in first..<limit {
+            let start = Int(store.altOff[key]), length = Int(store.altOff[key + 1]) - start
+            let bytes = store.altNames.advanced(by: start)
+            if sift_contains(bytes, length, needle.baseAddress, needle.count, 0) != 0 {
+                if !scoreNeeded { return (true, 0, needle.count) }
+                if !ascii { return (true, 350, needle.count) }
+                if sift_has_prefix(bytes, length, needle.baseAddress, needle.count, 0) != 0 {
+                    return (true, 500, needle.count)
+                }
+                matched = true
             }
         }
-        if !ascii {
-            let a0 = lowerBound(store.altOwner, store.altCount, id), a1 = lowerBound(store.altOwner, store.altCount, id &+ 1)
-            for a in a0..<a1 {
-                let start = Int(store.altOff[a]), length = Int(store.altOff[a + 1] - store.altOff[a])
-                if sift_contains(store.altNames.advanced(by: start), length, needle.baseAddress, needle.count, 0) != 0 { return (true, scoreNeeded ? 350 : 0, needle.count) }
-            }
-        }
+        if matched { return (true, 350, needle.count) }
         return (false, 0, 0)
     }
 

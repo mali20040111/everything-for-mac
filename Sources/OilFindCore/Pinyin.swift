@@ -1,30 +1,23 @@
 import Foundation
-import CoreFoundation
 
 public final class Pinyin {
     public static let shared = Pinyin()
     private let offsets: [UInt32]
     private let bytes: [UInt8]
     private init() {
-        let chars = (0x4e00...0x9fff).compactMap(UnicodeScalar.init).map(String.init)
-        let joined = NSMutableString(string: chars.joined(separator: "\n"))
-        CFStringTransform(joined, nil, kCFStringTransformMandarinLatin, false)
-        CFStringTransform(joined, nil, kCFStringTransformStripDiacritics, false)
-        var parts = (joined as String).components(separatedBy: "\n")
-        if parts.count != chars.count {
-            parts = chars.map { c in
-                let m = NSMutableString(string: c)
-                CFStringTransform(m, nil, kCFStringTransformMandarinLatin, false)
-                CFStringTransform(m, nil, kCFStringTransformStripDiacritics, false)
-                return m as String
+        var offsets: [UInt32] = [0], bytes: [UInt8] = []
+        offsets.reserveCapacity(0x9fff - 0x4e00 + 2)
+        bytes.reserveCapacity(mandarinSyllables.utf8.count)
+        for byte in mandarinSyllables.utf8 {
+            switch byte {
+            case 10, 32: offsets.append(UInt32(bytes.count))
+            case 45: break // No system reading.
+            default: bytes.append(byte)
             }
         }
-        var o: [UInt32] = [0], b: [UInt8] = []
-        for p in parts {
-            let clean = p.lowercased().utf8.filter { $0 >= 97 && $0 <= 122 }
-            b.append(contentsOf: clean); o.append(UInt32(b.count))
-        }
-        offsets = o; bytes = b
+        offsets.append(UInt32(bytes.count))
+        self.offsets = offsets
+        self.bytes = bytes
     }
     public func keys(for name: UnsafeBufferPointer<UInt8>, full: inout [UInt8], initials: inout [UInt8]) -> Bool {
         full.removeAll(keepingCapacity: true); initials.removeAll(keepingCapacity: true)

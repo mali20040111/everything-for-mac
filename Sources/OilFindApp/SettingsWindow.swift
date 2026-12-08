@@ -18,6 +18,8 @@ final class SettingsModel: ObservableObject {
     @Published var loginError: String?
     @Published var previewWithSpace: Bool
     @Published var showPreviewPane: Bool
+    @Published var mcpEnabled: Bool
+    @Published var mcpRunning = false
     @Published var excludedExtensionsText: String
     @Published var pinyinEnabled: Bool
     @Published var excludedPaths: [String]
@@ -50,6 +52,8 @@ final class SettingsModel: ObservableObject {
     var onMenuBarItemChange: ((Bool) -> Void)?
     var onPreviewPaneChange: ((Bool) -> Void)?
     var onDiskImagesChange: (() -> Void)?
+    var onMCPChange: ((Bool) -> Void)?
+    var mcpRunningProvider: (() -> Bool)?
     var suspendHotKey: (() -> Void)?
     var registerHotKey: ((UInt32, UInt32) -> Bool)?
     var onContentChange: (() -> Void)?
@@ -77,6 +81,7 @@ final class SettingsModel: ObservableObject {
         indexDiskImages = !snapshot && defaults.bool(forKey: "indexDiskImages")
         previewWithSpace = snapshot ? true : (preferences.object(forKey: "previewWithSpace") as? Bool ?? true)
         showPreviewPane = snapshot ? false : (preferences.object(forKey: "showPreviewPane") as? Bool ?? true)
+        mcpEnabled = snapshot ? false : (preferences.object(forKey: "mcpServerEnabled") as? Bool ?? true)
         excludedExtensionsText = snapshot ? "" : (preferences.stringArray(forKey: "excludedExtensions") ?? []).joined(separator: " ")
         pinyinEnabled = snapshot ? true : defaults.bool(forKey: "pinyinEnabled")
         excludedPaths = snapshot ? [] : ExcludedFolders.adding(defaults.stringArray(forKey: "userExcludedPaths") ?? [], to: [])
@@ -107,6 +112,7 @@ final class SettingsModel: ObservableObject {
         let wasGranted = granted
         if !snapshot { launchAtLogin = SMAppService.mainApp.status == .enabled }
         granted = snapshot ? false : Permissions.hasFullDiskAccess()
+        mcpRunning = snapshot ? false : (mcpRunningProvider?() ?? false)
         rebuilding = manager?.isRescanning == true || manager?.state == .scanning || manager?.state == .loading
         var stats = CoverageStats()
         if let store = snapshotStore ?? manager?.store {
@@ -177,6 +183,12 @@ final class SettingsModel: ObservableObject {
         showPreviewPane = enabled
         preferences.set(enabled, forKey: "showPreviewPane")
         onPreviewPaneChange?(enabled)
+    }
+    func setMCPEnabled(_ enabled: Bool) {
+        mcpEnabled = enabled
+        preferences.set(enabled, forKey: "mcpServerEnabled")
+        onMCPChange?(enabled)
+        mcpRunning = mcpRunningProvider?() ?? false
     }
     var everythingMode: Bool {
         indexDependencyDirs && indexPackageContents && indexUserLibrary && indexSystemDirs && includeCoreServicesApps && includeTrashAndCaches && indexDiskImages
@@ -366,6 +378,9 @@ private struct SettingsForm: View {
                     Toggle(L10n.text("settings.previewPane"), isOn: Binding(get: { model.showPreviewPane }, set: model.setShowPreviewPane))
                     hint(L10n.text("settings.previewPaneHint"))
                 }
+            }
+            Section(L10n.text("mcp.section")) {
+                MCPSettingsView(model: model)
             }
             Section(L10n.text("settings.index")) {
                 VStack(alignment: .leading, spacing: 5) {

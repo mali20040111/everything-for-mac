@@ -1,0 +1,175 @@
+import AppKit
+import Foundation
+import SQLite3
+import XCTest
+@testable import OilFindApp
+@testable import OilFindCore
+
+final class FeatureUpgradeTests: XCTestCase {
+    private func withTempDir(_ body: (URL) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oilfind-feature-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try body(root)
+    }
+
+    func testCursorAndOpenCodeImportersAndStrictPresenceVisibility() throws {
+        try withTempDir { root in
+            let cursorRoot = root.appendingPathComponent("Cursor")
+            let cursorDB = cursorRoot.appendingPathComponent("User/globalStorage/state.vscdb")
+            try FileManager.default.createDirectory(at: cursorDB.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let csql = try AITopicSQL(cursorDB)
+            try csql.run("CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)")
+            let composerJSON = """
+            {"composerId":"cur-1","name":"Fix NEON Prefetch","lastUpdatedAt":1770000000000,"workspaceUri":"file:///Users/test/oil-find","fullConversationHeadersOnly":[{"bubbleId":"b1","type":1}]}
+            """
+            let bubbleJSON = """
+            {"type":1,"text":"How does software prefetch improve candidate scanning?"}
+            """
+            let insertCursor = try csql.prepare("INSERT INTO cursorDiskKV(key, value) VALUES(?, ?)")
+            insertCursor.bind(["composerData:cur-1", composerJSON])
+            _ = try insertCursor.next()
+            let insertBubble = try csql.prepare("INSERT INTO cursorDiskKV(key, value) VALUES(?, ?)")
+            insertBubble.bind(["bubbleId:cur-1:b1", bubbleJSON])
+            _ = try insertBubble.next()
+
+            let openCodeRoot = root.appendingPathComponent("opencode")
+            try FileManager.default.createDirectory(at: openCodeRoot, withIntermediateDirectories: true)
+            let osql = try AITopicSQL(openCodeRoot.appendingPathComponent("opencode.db"))
+            try osql.run("""
+            CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT);
+            CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER);
+            CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT);
+            CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+            INSERT INTO project VALUES ('p1', '/Users/test/repo');
+            INSERT INTO session VALUES ('oc-1', 'p1', NULL, '/Users/test/repo', 'Audit SQLite Schema', 1770000000000, 1770000100000, NULL);
+            INSERT INTO session VALUES ('oc-sub', 'p1', 'oc-1', '/Users/test/repo', 'Hidden Subagent', 1770000000000, 1770000100000, NULL);
+            INSERT INTO message VALUES ('m1', 'oc-1', 1770000001000, '{"role":"user"}');
+            INSERT INTO part VALUES ('pt1', 'm1', 'oc-1', 1770000001000, '{"type":"text","text":"Check WAL safety in opencode database."}');
+            """)
+
+            let indexURL = root.appendingPathComponent("topics.sqlite")
+            let index = try AITopicIndex(url: indexURL)
+            let locations = AITopicLocations(home: root, cursor: cursorRoot, opencode: openCodeRoot)
+            let indexer = AITopicIndexer(index: index, locations: locations)
+            try indexer.refresh(providers: [.cursor, .opencode])
+
+            let cursorHits = try index.search("prefetch", providers: [.cursor]).topics
+            XCTAssertEqual(cursorHits.map(\.title), ["Fix NEON Prefetch"])
+            XCTAssertEqual(cursorHits.first?.project, "/Users/test/oil-find")
+
+            let openCodeHits = try index.search("opencode database", providers: [.opencode]).topics
+            XCTAssertEqual(openCodeHits.map(\.id), ["oc-1"])
+            XCTAssertEqual(openCodeHits.first?.title, "Audit SQLite Schema")
+            // Subagent sessions with a parent_id must be excluded.
+            XCTAssertTrue(try index.search("Hidden Subagent", providers: [.opencode]).topics.isEmpty)
+
+            let summaries = try index.providerSummaries(providers: [.cursor, .opencode, .workbuddy])
+            XCTAssertEqual(summaries[.cursor]?.count, 1)
+            XCTAssertEqual(summaries[.opencode]?.count, 1)
+            XCTAssertNil(summaries[.workbuddy])
+
+            // Uninstalled providers with zero cached topics must stay hidden from visibleProviders.
+            let suite = "oilfind-visibility-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let manager = AITopicManager(defaults: defaults, url: indexURL, locations: locations, detectProviders: { [.claude, .codex] })
+            XCTAssertEqual(Set(manager.visibleProviders), [.claude, .codex])
+            XCTAssertFalse(manager.visibleProviders.contains(.cursor))
+            XCTAssertFalse(manager.visibleProviders.contains(.opencode))
+            XCTAssertFalse(manager.visibleProviders.contains(.workbuddy))
+        }
+    }
+
+    func testQuerySyntaxHighlighterTokensAndGhostCompletions() {
+        let tokens = QuerySyntaxHighlighter.tokenize("ext:swift depth:<=2 \"my file\" !node_modules | ww:init")
+        XCTAssertEqual(tokens.map(\.kind), [
+            .filterName, .filterArg,
+            .filterName, .filterArg,
+            .quoted,
+            .op, .word,
+            .op,
+            .filterName, .filterArg
+        ])
+
+        XCTAssertEqual(
+            QuerySyntaxHighlighter.ghostSuffix(for: "ext:sw", saved: ["ext:swift"], recent: ["ext:sql"]),
+            "ift"
+        )
+        XCTAssertEqual(
+            QuerySyntaxHighlighter.ghostSuffix(for: "de", saved: [], recent: []),
+            "pth:<=3"
+        )
+        XCTAssertNil(QuerySyntaxHighlighter.ghostSuffix(for: "ext:swift ", saved: ["ext:swift foo"], recent: []))
+        XCTAssertNil(QuerySyntaxHighlighter.ghostSuffix(for: "d", saved: [], recent: []))
+    }
+
+    func testMCPConfigManagerJSONOpenCodeAndCodexTOMLRoundTrip() throws {
+        try withTempDir { root in
+            // Standard mcpServers JSON (Claude Code / Antigravity / Cursor)
+            let claudeURL = root.appendingPathComponent("claude.json")
+            try Data("{\"existing\":true}".utf8).write(to: claudeURL)
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .claudeCode, at: claudeURL))
+            MCPConfigManager.setEnabled(true, for: .claudeCode, at: claudeURL)
+            XCTAssertTrue(MCPConfigManager.isEnabled(for: .claudeCode, at: claudeURL))
+            MCPConfigManager.setEnabled(false, for: .claudeCode, at: claudeURL)
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .claudeCode, at: claudeURL))
+            let preserved = try JSONSerialization.jsonObject(with: Data(contentsOf: claudeURL)) as? [String: Any]
+            XCTAssertEqual(preserved?["existing"] as? Bool, true)
+
+            // OpenCode mcp JSON
+            let ocURL = root.appendingPathComponent("opencode.json")
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .opencode, at: ocURL))
+            MCPConfigManager.setEnabled(true, for: .opencode, at: ocURL)
+            XCTAssertTrue(MCPConfigManager.isEnabled(for: .opencode, at: ocURL))
+            MCPConfigManager.setEnabled(false, for: .opencode, at: ocURL)
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .opencode, at: ocURL))
+
+            // Codex TOML preserving unrelated sections
+            let codexURL = root.appendingPathComponent("config.toml")
+            try Data("model = \"gpt-5\"\n\n[mcp_servers.other]\ncommand = \"other-mcp\"\n".utf8).write(to: codexURL)
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .codex, at: codexURL))
+            MCPConfigManager.setEnabled(true, for: .codex, at: codexURL)
+            XCTAssertTrue(MCPConfigManager.isEnabled(for: .codex, at: codexURL))
+            let enabledTOML = try String(contentsOf: codexURL, encoding: .utf8)
+            XCTAssertTrue(enabledTOML.contains("[mcp_servers.oilfind]"))
+            XCTAssertTrue(enabledTOML.contains("[mcp_servers.other]"))
+            MCPConfigManager.setEnabled(false, for: .codex, at: codexURL)
+            XCTAssertFalse(MCPConfigManager.isEnabled(for: .codex, at: codexURL))
+            let disabledTOML = try String(contentsOf: codexURL, encoding: .utf8)
+            XCTAssertFalse(disabledTOML.contains("[mcp_servers.oilfind]"))
+            XCTAssertTrue(disabledTOML.contains("[mcp_servers.other]"))
+        }
+    }
+
+    func testAITopicPlatformGroupViewAndFolderNavigation() throws {
+        try withTempDir { root in
+            let indexURL = root.appendingPathComponent("topics.sqlite")
+            let index = try AITopicIndex(url: indexURL)
+            try index.upsert(
+                AITopic(id: "c1", provider: .codex, title: "Codex Thread", project: "/tmp/p", modified: 1_770_000_000, transcript: "/tmp/c1.jsonl")
+            )
+            let suite = "oilfind-groups-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let manager = AITopicManager(defaults: defaults, url: indexURL, detectProviders: { [.codex] })
+            let provider = AITopicSearchProvider(manager: manager)
+
+            let rootItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
+            XCTAssertEqual(rootItems.count, 1)
+            XCTAssertTrue(rootItems[0].isFolder)
+            XCTAssertEqual(rootItems[0].folderScope, "codex")
+            XCTAssertFalse(rootItems[0].location.contains("文件夹"))
+
+            XCTAssertTrue(provider.enterFolder("codex"))
+            XCTAssertEqual(provider.activeFolderTitle, "Codex")
+            let insideItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
+            XCTAssertEqual(insideItems.map(\.title), ["Codex Thread"])
+            XCTAssertFalse(insideItems[0].isFolder)
+
+            XCTAssertTrue(provider.exitFolder())
+            XCTAssertNil(provider.activeFolderTitle)
+        }
+    }
+}

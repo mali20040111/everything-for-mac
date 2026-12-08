@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 public enum AITopicProvider: String, CaseIterable {
-    case claude, codex, workbuddy, antigravity, harness
+    case claude, codex, workbuddy, antigravity, harness, cursor, opencode
     public var name: String {
         switch self {
         case .claude: return "Claude Code"
@@ -10,6 +10,8 @@ public enum AITopicProvider: String, CaseIterable {
         case .workbuddy: return "WorkBuddy"
         case .antigravity: return "Antigravity"
         case .harness: return "DeepSeek Harness"
+        case .cursor: return "Cursor"
+        case .opencode: return "OpenCode"
         }
     }
 }
@@ -36,6 +38,10 @@ public struct AITopic: Equatable {
         if provider == .workbuddy { return workbuddyURL.map { "open " + quote($0.absoluteString) } ?? "" }
         if provider == .antigravity { return antigravityURL.map { "open " + quote($0.absoluteString) } ?? "" }
         if provider == .harness { return harnessURL.map { "open " + quote($0.absoluteString) } ?? "" }
+        if provider == .cursor { return project.isEmpty ? "open -a Cursor" : "open -a Cursor " + quote(project) }
+        if provider == .opencode {
+            return (project.isEmpty ? "" : "cd " + quote(project) + " && ") + "opencode -s " + quote(id)
+        }
         guard provider == .claude || provider == .codex else { return "" }
         let command = provider == .claude ? "claude" : "codex"
         if provider == .claude, UUID(uuidString: id) == nil,

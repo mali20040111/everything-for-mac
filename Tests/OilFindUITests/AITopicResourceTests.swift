@@ -3,9 +3,13 @@ import XCTest
 @testable import OilFindApp
 
 final class AITopicResourceTests: XCTestCase {
-    func testEveryProviderHasABundledIcon() {
-        for provider in AITopicProvider.allCases {
+    func testBundledProviderArtworkAndDisplayIcons() {
+        let icons = AITopicIcons()
+        for provider in [AITopicProvider.claude, .codex, .workbuddy] {
             XCTAssertNotNil(AITopicIcons.bundledImage(provider), provider.rawValue)
+        }
+        for provider in AITopicProvider.allCases {
+            XCTAssertGreaterThan(icons.image(provider).size.width, 0, provider.rawValue)
         }
     }
 

@@ -12,7 +12,9 @@ final class AITopicSchedulingTests: XCTestCase {
         let codex = queue.next()
         XCTAssertEqual(codex?.history, .codex)
         XCTAssertEqual(codex?.metadata, [.claude])
-        XCTAssertEqual(queue.next()?.history, .workbuddy)
+        for provider in AITopicProvider.allCases.dropFirst(2) {
+            XCTAssertEqual(queue.next()?.history, provider)
+        }
         XCTAssertEqual(queue.next()?.history, .claude)
         XCTAssertTrue(queue.isEmpty)
     }

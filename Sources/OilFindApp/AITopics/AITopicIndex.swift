@@ -122,6 +122,7 @@ public final class AITopicIndex {
             CREATE TABLE IF NOT EXISTS topic_cursors(
                 path TEXT PRIMARY KEY, identity TEXT NOT NULL, offset INTEGER NOT NULL,
                 topic INTEGER NOT NULL REFERENCES topics(pk) ON DELETE CASCADE, kind TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS codex_state_sessions(source TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(source,session)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS topic_scopes(provider TEXT PRIMARY KEY, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS topic_chunks(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, topic INTEGER NOT NULL REFERENCES topics(pk) ON DELETE CASCADE,
@@ -383,6 +384,25 @@ public final class AITopicIndex {
             if !changes.isEmpty { transactionMutated = true }
         }
     }
+    // Keep only IDs so an orphaned log cannot re-create a deleted or internal state-backed thread.
+    func rememberCodexSessions(_ ids: [String], source: String) throws {
+        guard !ids.isEmpty else { return }
+        try transaction {
+            for id in ids {
+                let insert = try statement("INSERT OR IGNORE INTO codex_state_sessions VALUES(?,?)")
+                insert.bind([source, id])
+                _ = try insert.next()
+            }
+        }
+    }
+
+    func wasCodexStateSession(_ id: String, source: String) throws -> Bool {
+        let lookup = try statement("SELECT 1 FROM codex_state_sessions WHERE source=? AND session=?")
+        lookup.bind([source, id])
+        defer { sqlite3_reset(lookup.handle) }
+        return try lookup.next()
+    }
+
     func synchronizeScope(_ identity: String, provider: AITopicProvider) throws {
         try transaction {
             let scope = try statement("SELECT identity FROM topic_scopes WHERE provider=?")
@@ -534,6 +554,22 @@ public final class AITopicIndex {
         statement.bind(values.map(\.rawValue))
         guard try statement.next() else { return 0 }
         return Int(statement.int(0))
+    }
+
+    public func providerSummaries(providers: Set<AITopicProvider>? = nil, includeArchived: Bool = false) throws -> [AITopicProvider: (count: Int, latestModified: Double)] {
+        let values = (providers ?? Set(AITopicProvider.allCases)).sorted { $0.rawValue < $1.rawValue }
+        if values.isEmpty { return [:] }
+        let archivedClause = includeArchived ? "1=1" : "archived=0"
+        let filter = " AND provider IN (" + Array(repeating: "?", count: values.count).joined(separator: ",") + ")"
+        let statement = try sql.prepare("SELECT provider, count(*), max(modified) FROM topics WHERE " + archivedClause + filter + " GROUP BY provider")
+        statement.bind(values.map(\.rawValue))
+        var result: [AITopicProvider: (count: Int, latestModified: Double)] = [:]
+        while try statement.next() {
+            if let provider = AITopicProvider(rawValue: statement.text(0)) {
+                result[provider] = (Int(statement.int(1)), statement.double(2))
+            }
+        }
+        return result
     }
 
     public func previewMessages(for topicKey: String, limit: Int = 8) throws -> [String] {

@@ -109,7 +109,7 @@ final class PreviewPane: FlippedView {
     }
 
     func show(file item: ResultItem, immediate: Bool = false) {
-        let key = "file:\(item.source.id):\(item.path):\(item.modified.timeIntervalSince1970)"
+        let key = "file:\(item.source.id):\(item.source.isOnline):\(item.size):\(item.path):\(item.modified.timeIntervalSince1970)"
         if key == currentKey { return }
         currentKey = key
         pendingWork?.cancel()
@@ -144,8 +144,8 @@ final class PreviewPane: FlippedView {
         let token = generation
 
         titleLabel.stringValue = item.title
-        let dateText = Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
-        subtitleLabel.stringValue = "\(item.location) · \(dateText)"
+        let dateText = item.modified == Date.distantPast ? "" : Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
+        subtitleLabel.stringValue = dateText.isEmpty ? item.location : "\(item.location) · \(dateText)"
         pathLabel.stringValue = L10n.text("topicsTitle")
 
         let initialText = item.detail.isEmpty ? item.title : "\(item.title)\n\n\(item.detail)"

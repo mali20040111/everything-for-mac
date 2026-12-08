@@ -99,6 +99,51 @@ final class M7StorageTests: XCTestCase {
         }
     }
 
+    func testLegacyFormatTruncationsAndDeletedFlags() throws {
+        try withTempDirectory { directory in
+            let url = directory.appendingPathComponent("snapshot")
+            try persistenceStore().save(to: url.path)
+            let bytes = try Data(contentsOf: url)
+            for length in 0..<bytes.count {
+                try bytes.prefix(length).write(to: url)
+                XCTAssertNil(IndexStore.load(from: url.path), "Length \(length)")
+            }
+            var invalid = bytes
+            put32(1, at: 108, in: &invalid)
+            try invalid.write(to: url)
+            XCTAssertNil(IndexStore.load(from: url.path))
+            let coverageLength = bytes.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 116, as: UInt32.self)) }
+            var legacy = Data(bytes.dropLast(Int(coverageLength)))
+            put32(2, at: 8, in: &legacy)
+            try legacy.write(to: url)
+            let loaded = try XCTUnwrap(IndexStore.load(from: url.path))
+            XCTAssertEqual(loaded.path(2), "/y")
+            XCTAssertEqual(loaded.coverage, CoverageStats())
+            loaded.write { _ = loaded.remove(2) }
+            try loaded.save(to: url.path)
+            let roundTrip = try XCTUnwrap(IndexStore.load(from: url.path))
+            XCTAssertEqual(roundTrip.deletedCount, 1)
+            XCTAssertFalse(roundTrip.isLive(2))
+        }
+    }
+
+    func testSimultaneousSavesPublishCompleteSnapshots() throws {
+        try withTempDirectory { directory in
+            let url = directory.appendingPathComponent("index")
+            let stores = [persistenceStore(), persistenceStore()]
+            stores[1].names[1] = 122
+            try stores[0].save(to: url.path)
+            DispatchQueue.concurrentPerform(iterations: 48) { i in
+                do {
+                    try stores[i % 2].save(to: url.path)
+                    let loaded = try XCTUnwrap(IndexStore.load(from: url.path))
+                    XCTAssertTrue(["/y", "/z"].contains(loaded.path(2)))
+                } catch { XCTFail("Concurrent save/load failed: \(error)") }
+            }
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["index"])
+        }
+    }
+
     func testT76PackageExtensionsUseFullCaseFoldedBytes() {
         for ext in Classifier.packages {
             XCTAssertNotEqual(packageFlags("folder.\(ext)") & SiftFlag.package, 0, ext)

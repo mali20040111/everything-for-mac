@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var languageObserver: NSObjectProtocol?
     private var hotKey: HotKey?
     private var manager: IndexManager?
+    private var ipcServer: LocalIPCServer?
     private var settingsController: SettingsWindowController?
     private var updateItem: NSMenuItem?, checkUpdateItem: NSMenuItem?, quitItem: NSMenuItem?
     private var secondaryInstance = false
@@ -35,12 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var welcomeState: WelcomeState?
     private var indexStateStartedAt = ProcessInfo.processInfo.systemUptime
     private var limited = false
-    private var countItem: NSMenuItem?, limitedItem: NSMenuItem?, loginItem: NSMenuItem?, rescanItem: NSMenuItem?
+    private var countItem: NSMenuItem?, limitedItem: NSMenuItem?, loginItem: NSMenuItem?, rescanItem: NSMenuItem?, mcpItem: NSMenuItem?
     static let dbURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Oil Find/index.oilfind")
     private static let showRequest = Notification.Name("com.oiloil.find.show")
     func applicationDidFinishLaunching(_ notification: Notification) {
         LegacyAuthorizationCleanup.run()
-        DispatchQueue.global(qos: .utility).async { _ = Pinyin.shared }
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
             secondaryInstance = true
             DistributedNotificationCenter.default().postNotificationName(Self.showRequest, object: nil, userInfo: nil, deliverImmediately: true)
@@ -59,6 +59,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.searchController.supplementaryProvider = appExtension?.supplementarySearchProvider
         panel.searchController.additionalSearchProvider = topicSearch
         topics.start()
+        ipcServer = LocalIPCServer(sourcesProvider: { [weak self] in
+            let fetch: () -> [SearchSource] = {
+                guard let self else { return [] }
+                let primary = self.manager?.store.map { SearchSource(id: "startup", displayName: "", isOnline: true, store: $0) }
+                let extras = self.externalDrives.searchSources() + (self.appExtension?.searchSources() ?? [])
+                return primary.map { [$0] + extras } ?? extras
+            }
+            return Thread.isMainThread ? fetch() : DispatchQueue.main.sync(execute: fetch)
+        }, topics: topics)
+        if defaults.object(forKey: "mcpServerEnabled") as? Bool ?? true {
+            _ = ipcServer?.start()
+        }
         panel.searchController.additionalSources = { [weak self] in (self?.externalDrives.searchSources() ?? []) + (self?.appExtension?.searchSources() ?? []) }
         let sourcesChanged: () -> Void = { [weak self] in
             self?.panel.searchController.sourcesChanged()
@@ -177,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rescanItem = item("menu.rescan", #selector(rescan))
         menu.addItem(.separator())
         loginItem = item("menu.loginItem", #selector(toggleLogin))
+        mcpItem = item("menu.mcpRunning", #selector(showSettings))
         settingsItem = item("menu.settings", #selector(showSettings), ",")
         refreshExtensionMenu()
         checkUpdateItem = item("update.check", #selector(checkUpdates))
@@ -230,6 +243,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             model.onPreviewPaneChange = { [weak self] in self?.panel.searchController.setPreviewPaneVisible($0) }
             model.onDiskImagesChange = { [weak self] in self?.externalDrives.discoverVolumes() }
             model.onPinyinChange = { [weak self] in self?.panel.searchController.startSearch(preserveSelection: true) }
+            model.mcpRunningProvider = { [weak self] in self?.ipcServer?.isRunning ?? false }
+            model.onMCPChange = { [weak self] enabled in
+                guard let self else { return }
+                if enabled { _ = self.ipcServer?.start() } else { self.ipcServer?.stop() }
+                self.settingsController?.model.refresh()
+            }
             settingsController = SettingsWindowController(model: model, appExtension: appExtension, externalDrives: externalDrives)
         }
         settingsController?.present()
@@ -242,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { countItem?.title = L10n.text("menu.indexing") }
         limitedItem?.isHidden = !limited
         rescanItem?.isEnabled = manager?.state == .ready && manager?.isRescanning == false
+        mcpItem?.title = L10n.text(ipcServer?.isRunning == true ? "menu.mcpRunning" : "menu.mcpStopped")
         loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
     private func refreshExtensionMenu() {
@@ -310,6 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { appExtension?.handle(url) }
     }
-    func applicationWillTerminate(_ notification: Notification) { if !secondaryInstance { topics.stop(); appExtension?.stop(); externalDrives.stop(); UpdateManager.shared.stop() }; settingsController?.model.stopRefreshing(); permissionTimer?.invalidate(); hotKey?.unregister(); manager?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { if !secondaryInstance { ipcServer?.stop(); topics.stop(); appExtension?.stop(); externalDrives.stop(); UpdateManager.shared.stop() }; settingsController?.model.stopRefreshing(); permissionTimer?.invalidate(); hotKey?.unregister(); manager?.stop() }
     deinit { if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) } }
 }

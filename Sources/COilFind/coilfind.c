@@ -139,12 +139,34 @@ size_t sift_filter_entries(uint32_t e0,uint32_t e1,const uint8_t *flags,
     }
     return count;
 }
+static inline int is_ascii_word_char(uint8_t c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
 int sift_contains(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return sift_find(s,len,0,p,plen,cs)>=0; }
+int sift_contains_whole_word(const uint8_t *s, size_t len, const uint8_t *needle, size_t nlen, int cs) {
+    if (!nlen || nlen > len) return 0;
+    size_t pos = 0;
+    while (pos + nlen <= len) {
+        long found = sift_find(s, len, pos, needle, nlen, cs);
+        if (found < 0) return 0;
+        size_t p = (size_t)found;
+        int left_ok = (p == 0) || !is_ascii_word_char(s[p - 1]);
+        int right_ok = (p + nlen == len) || !is_ascii_word_char(s[p + nlen]);
+        if (left_ok && right_ok) return 1;
+        pos = p + 1;
+    }
+    return 0;
+}
 size_t sift_scan_candidates(const uint32_t *ids,size_t count,const uint8_t *blob,
                             const uint32_t *off,const uint8_t *needle,size_t nlen,
                             int cs,int include_non_ascii,uint32_t *out) {
     size_t hits=0;
     for(size_t j=0;j<count;j++) {
+        if (j + 8 < count) {
+            uint32_t fid = ids[j + 8];
+            __builtin_prefetch(off + fid, 0, 0);
+            __builtin_prefetch(blob + off[fid], 0, 0);
+        }
         uint32_t id=ids[j]; const uint8_t *name=blob+off[id]; size_t len=off[id+1]-off[id];
         int hit=sift_contains(name,len,needle,nlen,cs);
         /* Alternate-key matches are verified by the shared scoring pipeline. */
@@ -267,6 +289,13 @@ void sift_score_name_batch(const uint32_t *ids,size_t count,const uint8_t *names
                            const uint8_t *needle,size_t needle_len,int cs,uint32_t now,int32_t *scores) {
     static const int base[5]={0,400,600,800,1000};
     for(size_t j=0;j<count;j++) {
+        if (j + 8 < count) {
+            uint32_t fid = ids[j + 8];
+            __builtin_prefetch(name_off + fid, 0, 0);
+            __builtin_prefetch(names + name_off[fid], 0, 0);
+            __builtin_prefetch(flags + fid, 0, 0);
+            __builtin_prefetch(mtime + fid, 0, 0);
+        }
         uint32_t id=ids[j]; size_t start=name_off[id],len=name_off[id+1]-start;
         int quality=sift_match_quality(names+start,len,needle,needle_len,cs);
         if(!quality) {
@@ -565,27 +594,25 @@ int sift_name_equal(const uint8_t *a,size_t alen,const uint8_t *b,size_t blen,in
     return sift_name_equal_folded(a,alen,b,blen);
 }
 
-int sift_validate_index(const uint32_t *name_off,const uint32_t *parent,const uint8_t *kind,
-                        size_t count,size_t names_len,
-                        const uint32_t *alt_off,const uint32_t *alt_owner,
-                        size_t alt_count,size_t alt_len,
-                        uint32_t home_index,uint32_t deleted_count) {
-    if(!count || names_len>UINT32_MAX || alt_len>UINT32_MAX)return 0;
-    if(name_off[0]!=0 || name_off[count]!=names_len || parent[0]!=0)return 0;
-    for(size_t i=1;i<=count;i++)if(name_off[i]<name_off[i-1])return 0;
-    for(size_t i=0;i<count;i++) {
-        if(kind[i]>8)return 0;
-        if(i && parent[i]>=i)return 0;
+int sift_validate_index(const uint32_t *name_off, const uint32_t *parent,
+                        const uint8_t *kind, const uint8_t *flags, size_t count, size_t names_len,
+                        const uint32_t *alt_off, const uint32_t *alt_owner,
+                        size_t alt_count, size_t alt_len, uint32_t home_index, uint32_t deleted_count) {
+    if (!count || name_off[0] != 0 || name_off[count] != names_len || parent[0] != 0 ||
+        kind[0] > 8 || (flags[0] & 8) || (home_index != UINT32_MAX && home_index >= count) ||
+        alt_off[0] != 0 || alt_off[alt_count] != alt_len) return 0;
+
+    // Reductions let Clang vectorize the full validation pass on large snapshots.
+    uint32_t invalid = 0, deleted = 0;
+    for (size_t i = 1; i < count; i++) {
+        invalid |= (name_off[i + 1] < name_off[i]) | (parent[i] >= i) | (kind[i] > 8);
+        deleted += (flags[i] & 8) != 0;
     }
-    if(alt_off[0]!=0 || alt_off[alt_count]!=alt_len)return 0;
-    for(size_t i=1;i<=alt_count;i++)if(alt_off[i]<alt_off[i-1])return 0;
-    for(size_t i=0;i<alt_count;i++) {
-        if(alt_owner[i]>=count)return 0;
-        if(i && alt_owner[i]<alt_owner[i-1])return 0;
+    for (size_t i = 0; i < alt_count; i++) {
+        invalid |= (alt_off[i + 1] < alt_off[i]) | (alt_owner[i] >= count);
+        if (i) invalid |= alt_owner[i] < alt_owner[i - 1];
     }
-    if(home_index!=UINT32_MAX && home_index>=count)return 0;
-    if(deleted_count>count)return 0;
-    return 1;
+    return !invalid && deleted == deleted_count;
 }
 
 int sift_actual_name(const char *path,uint8_t *out,size_t capacity) {

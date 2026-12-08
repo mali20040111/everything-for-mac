@@ -90,7 +90,6 @@ public final class IndexUpdater {
         if stat(config.rootPath, &s) == 0 { d.insert(s.st_dev) }
         if config.rootPath == "/" && stat("/System/Volumes/Data", &s) == 0 { d.insert(s.st_dev) }
         devices = d
-        _ = Pinyin.shared
     }
     private func allowed(_ bytes: UnsafeBufferPointer<UInt8>, isDirectory: Bool = true) -> Bool {
         let root = config.rootPath.utf8

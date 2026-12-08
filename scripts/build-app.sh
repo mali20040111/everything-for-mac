@@ -13,9 +13,15 @@ swift build -c "$CONFIGURATION"
 BINARY_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$BINARY_DIR/OilFind" "$APP_PATH/Contents/MacOS/OilFind"
+if [[ -f "$BINARY_DIR/oilfind-mcp" ]]; then
+    cp "$BINARY_DIR/oilfind-mcp" "$APP_PATH/Contents/MacOS/oilfind-mcp"
+fi
 if [[ "$CONFIGURATION" == release ]]; then
     # Release bundles omit debug symbols containing local source paths.
     strip -S "$APP_PATH/Contents/MacOS/OilFind"
+    if [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]]; then
+        strip -S "$APP_PATH/Contents/MacOS/oilfind-mcp"
+    fi
 fi
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 if [[ "$CONFIGURATION" == debug ]]; then
@@ -49,13 +55,17 @@ for target in package["targets"]:
 ' "$BINARY_DIR" "$APP_PATH/Contents/Resources"
 SELF_SIGNED="Oil Find Self-Signed"
 if [[ "$CONFIGURATION" == debug ]]; then
+    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/oilfind-mcp"
     codesign --force --sign - --identifier com.oiloil.find.debug "$APP_PATH"
 elif [[ -n "${OILFIND_SIGN_IDENTITY:-}" ]]; then
+    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign "$OILFIND_SIGN_IDENTITY" --options runtime --timestamp "$APP_PATH/Contents/MacOS/oilfind-mcp"
     codesign --force --sign "$OILFIND_SIGN_IDENTITY" --identifier com.oiloil.find --options runtime --timestamp "$APP_PATH"
 elif security find-identity -v -p codesigning | grep -q "\"$SELF_SIGNED\""; then
     # Stable identity: macOS keeps Full Disk Access across updates. See scripts/create-signing-cert.sh.
+    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign "$SELF_SIGNED" "$APP_PATH/Contents/MacOS/oilfind-mcp"
     codesign --force --sign "$SELF_SIGNED" --identifier com.oiloil.find "$APP_PATH"
 else
+    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/oilfind-mcp"
     codesign --force --sign - --identifier com.oiloil.find "$APP_PATH"
 fi
 if [[ "$CONFIGURATION" == debug ]]; then

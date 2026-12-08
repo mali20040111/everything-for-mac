@@ -21,21 +21,39 @@ enum AITopicActions {
         if let url = desktopURL(topic), NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
             return NSWorkspace.shared.open(url)
         }
-        if topic.provider == .antigravity || topic.provider == .harness {
+        if topic.provider == .antigravity || topic.provider == .harness || topic.provider == .cursor {
             if let bundleID = AITopicInstallation.bundleIdentifiers[topic.provider],
                let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                if topic.provider == .cursor, !topic.project.isEmpty, FileManager.default.fileExists(atPath: topic.project) {
+                    let config = NSWorkspace.OpenConfiguration()
+                    NSWorkspace.shared.open([URL(fileURLWithPath: topic.project)], withApplicationAt: appURL, configuration: config)
+                    return true
+                }
                 return NSWorkspace.shared.open(appURL)
             }
             return false
         }
+        if topic.provider == .opencode {
+            if let bundleID = AITopicInstallation.bundleIdentifiers[.opencode],
+               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                return NSWorkspace.shared.open(appURL)
+            }
+            // Fall through to Terminal resume script for OpenCode CLI sessions.
+            guard !topic.id.isEmpty, !topic.resumeCommand.isEmpty else { return false }
+            return openResumeScript(topic.resumeCommand)
+        }
         if topic.provider == .workbuddy { return false }
         // A user's explicit Open action resumes the CLI in Terminal; it sends no prompt.
         guard UUID(uuidString: topic.id) != nil else { return false }
+        return openResumeScript(topic.resumeCommand)
+    }
+
+    private static func openResumeScript(_ command: String) -> Bool {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("oilfind-resume", isDirectory: true)
         let script = directory.appendingPathComponent(UUID().uuidString + ".command")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let body = "#!/bin/zsh -l\n/bin/rm -- \"$0\"\n" + topic.resumeCommand + "\n"
+            let body = "#!/bin/zsh -l\n/bin/rm -- \"$0\"\n" + command + "\n"
             try body.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             let opened = NSWorkspace.shared.open(script)

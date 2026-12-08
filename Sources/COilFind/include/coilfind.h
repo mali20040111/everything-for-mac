@@ -20,6 +20,7 @@ size_t sift_filter_entries(uint32_t e0, uint32_t e1, const uint8_t *flags,
 int sift_has_ancestor(uint32_t id, const uint32_t *parents, const uint8_t *names, const uint32_t *offsets, const uint8_t *needle, size_t length);
 int sift_match_quality(const uint8_t *name, size_t len, const uint8_t *needle, size_t nlen, int cs);
 int sift_contains(const uint8_t *s, size_t len, const uint8_t *needle, size_t nlen, int cs);
+int sift_contains_whole_word(const uint8_t *s, size_t len, const uint8_t *needle, size_t nlen, int cs);
 int sift_has_prefix(const uint8_t *s, size_t len, const uint8_t *p, size_t plen, int cs);
 int sift_has_suffix(const uint8_t *s, size_t len, const uint8_t *p, size_t plen, int cs);
 int sift_equals(const uint8_t *s, size_t len, const uint8_t *p, size_t plen, int cs);
@@ -91,7 +92,7 @@ int sift_name_equal_folded(const uint8_t *a, size_t alen, const uint8_t *b, size
 int sift_name_equal(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen,
                     int case_sensitive);
 int sift_validate_index(const uint32_t *name_off, const uint32_t *parent,
-                        const uint8_t *kind,
+                        const uint8_t *kind, const uint8_t *flags,
                         size_t count, size_t names_len,
                         const uint32_t *alt_off, const uint32_t *alt_owner,
                         size_t alt_count, size_t alt_len,

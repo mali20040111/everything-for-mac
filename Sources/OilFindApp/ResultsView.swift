@@ -113,8 +113,9 @@ final class ResultCell: NSTableCellView {
         nameLabel.attributedStringValue = highlighted(item.title, font: nameLabel.font!, color: .labelColor)
         detailLabel.isHidden = true; detailLabel.stringValue = ""
         pathLabel.attributedStringValue = highlighted(item.detail, font: pathLabel.font!, color: .secondaryLabelColor)
-        dateLabel.stringValue = Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
+        dateLabel.stringValue = item.modified == Date.distantPast ? "" : Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
         sizeLabel.stringValue = item.location; sizeLabel.lineBreakMode = .byTruncatingMiddle
+        sizeLabel.textColor = item.isFolder ? .controlAccentColor : .tertiaryLabelColor
         icon.image = item.icon; toolTip = item.location + "\n" + item.detail; needsLayout = true
     }
 
@@ -133,6 +134,7 @@ private final class ResultTable: NSTableView {
     var onShiftClick: ((Int) -> Void)?
     var onCommandClick: ((Int) -> Void)?
     var onRightClickUnselected: ((Int) -> Void)?
+    var shouldIgnoreDoubleClick: (() -> Bool)?
     private(set) var selectingWithPointer = false
     private var tracking: NSTrackingArea?
     override var acceptsFirstResponder: Bool { false }
@@ -148,6 +150,7 @@ private final class ResultTable: NSTableView {
     override func mouseEntered(with event: NSEvent) { onPointerMove?() }
     override func mouseExited(with event: NSEvent) { onPointerExit?() }
     override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 && shouldIgnoreDoubleClick?() == true { return }
         selectingWithPointer = true; defer { selectingWithPointer = false }
         let clicked = row(at: convert(event.locationInWindow, from: nil))
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
@@ -198,6 +201,7 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
     private var refreshing = false, repeating = false, updatingTableSelection = false
     private var pressGeneration = 0
     private var pendingPress = false
+    private var suppressDoubleClickUntil: TimeInterval = 0
     private var hoverRow: Int?
     private var liveScrolling = false, wheelScrolling = false, momentumScrolling = false, dragging = false
     private var scrollEnd: DispatchWorkItem?
@@ -243,7 +247,11 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         table.focusRingType = .none; table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("result")); column.resizingMask = .autoresizingMask
         table.addTableColumn(column); table.delegate = self; table.dataSource = self
-        table.target = self; table.doubleAction = #selector(doubleClicked)
+        table.target = self; table.action = #selector(singleClicked); table.doubleAction = #selector(doubleClicked)
+        table.shouldIgnoreDoubleClick = { [weak self] in
+            guard let self else { return false }
+            return ProcessInfo.processInfo.systemUptime < self.suppressDoubleClickUntil
+        }
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.contextMenu = { [weak self] row in self?.onContextMenu?(row) }
         table.onPointerSelection = { [weak self] in self?.onPointerSelection?() }
@@ -588,7 +596,18 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         }
         rememberSelection(); updateSelection(animated: !table.selectingWithPointer); recomputeHover(); onSelection?()
     }
-    @objc private func doubleClicked() { if table.clickedRow >= 0 { onOpen?() } }
+    @objc private func singleClicked() {
+        let row = table.clickedRow
+        guard row >= 0 else { return }
+        let modifiers = NSApp.currentEvent?.modifierFlags.intersection([.shift, .command, .option, .control]) ?? []
+        guard modifiers.isEmpty, result?.additional(at: row)?.isFolder == true else { return }
+        suppressDoubleClickUntil = ProcessInfo.processInfo.systemUptime + NSEvent.doubleClickInterval
+        onOpen?()
+    }
+    @objc private func doubleClicked() {
+        guard ProcessInfo.processInfo.systemUptime >= suppressDoubleClickUntil else { return }
+        if table.clickedRow >= 0 { onOpen?() }
+    }
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         guard let item = item(at: row), item.source.isOnline else { return nil }
         return NSURL(fileURLWithPath: item.path)

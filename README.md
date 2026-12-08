@@ -79,8 +79,8 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
   </picture>
 </p>
 
-### 5. Built-in MCP Server (`maceverything-mcp`)
-- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/maceverything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Everything/ipc.sock`).
+### 5. Built-in MCP Server (`everything-mcp`)
+- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/everything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Everything/ipc.sock`).
 - **One-Click Client Setup** in Settings for detected clients (**Claude Code**, **Claude Desktop**, **Codex**, **Antigravity**, **Cursor**, **OpenCode** — automatically showing only clients installed on your Mac).
 
 ---
@@ -126,7 +126,7 @@ Give any local coding agent sub-millisecond file and AI conversation lookup with
 | `search_ai_topics` | Full-text search across indexed local AI conversations (optionally scoped by platform) |
 | `read_ai_topic` | Read message previews for a matched AI conversation |
 
-Open **Settings → Local MCP Server** to enable one-click integration for your installed AI clients, or configure manually with `/Applications/Everything.app/Contents/MacOS/maceverything-mcp`.
+Open **Settings → Local MCP Server** to enable one-click integration for your installed AI clients, or configure manually with `/Applications/Everything.app/Contents/MacOS/everything-mcp`.
 
 ---
 
@@ -203,7 +203,7 @@ scripts/install.sh     # builds Release, installs /Applications/Everything.app, 
   - `Sources/CMacEverything` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation
   - `Sources/MacEverythingCore` — Scanner, SoA index, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
   - `Sources/MacEverythingApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `PreviewPane`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
-  - `Sources/maceverything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app`
+  - `Sources/everything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app`
   - `Sources/maceverything-cli` — CLI scanner, query tester, and single/multi-volume benchmark tool
 
 Deep-dive docs: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md).

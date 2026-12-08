@@ -104,6 +104,25 @@ final class AITopicSQL {
         }
         db = handle; sqlite3_busy_timeout(db, 100)
     }
+    /// Opens an external agent SQLite database read-only, seamlessly handling WAL databases
+    /// that were cleanly closed without `-wal`/`-shm` sidecar files.
+    static func openReadOnlySource(_ url: URL) throws -> AITopicSQL {
+        let fm = FileManager.default
+        let hasWal = fm.fileExists(atPath: url.path + "-wal")
+        let hasShm = fm.fileExists(atPath: url.path + "-shm")
+        if hasWal || hasShm {
+            if let direct = try? AITopicSQL(url, readOnly: true),
+               (try? direct.prepare("PRAGMA schema_version").next()) != nil {
+                return direct
+            }
+        }
+        let escaped = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
+        if let immutable = try? AITopicSQL(uri: "file:\(escaped)?mode=ro&immutable=1"),
+           (try? immutable.prepare("PRAGMA schema_version").next()) != nil {
+            return immutable
+        }
+        return try AITopicSQL(url, readOnly: true)
+    }
     deinit { sqlite3_close(db) }
     func run(_ sql: String) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw error() }

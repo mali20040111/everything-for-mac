@@ -105,22 +105,32 @@ final class SettingsModel: ObservableObject {
     }
     func startRefreshing() {
         refresh(); timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
     }
     func stopRefreshing() { timer?.invalidate(); timer = nil; cancelRecording() }
     func refresh() {
         let wasGranted = granted
-        if !snapshot { launchAtLogin = SMAppService.mainApp.status == .enabled }
-        granted = snapshot ? false : Permissions.hasFullDiskAccess()
-        mcpRunning = snapshot ? false : (mcpRunningProvider?() ?? false)
-        rebuilding = manager?.isRescanning == true || manager?.state == .scanning || manager?.state == .loading
+        if !snapshot {
+            let nextLogin = SMAppService.mainApp.status == .enabled
+            if launchAtLogin != nextLogin { launchAtLogin = nextLogin }
+        }
+        let nextGranted = snapshot ? false : Permissions.hasFullDiskAccess()
+        if granted != nextGranted { granted = nextGranted }
+        let nextMcpRunning = snapshot ? false : (mcpRunningProvider?() ?? false)
+        if mcpRunning != nextMcpRunning { mcpRunning = nextMcpRunning }
+        let nextRebuilding = manager?.isRescanning == true || manager?.state == .scanning || manager?.state == .loading
+        if rebuilding != nextRebuilding { rebuilding = nextRebuilding }
         var stats = CoverageStats()
+        let nextCount: Int
+        let nextScanDate: Date?
         if let store = snapshotStore ?? manager?.store {
             let values = store.read { (store.liveCount, store.scanFinishedAt, store.coverage) }
             stats = values.2
-            indexedCount = values.0
-            scanDate = values.1 == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(values.1))
-        } else { indexedCount = 0; scanDate = nil }
+            nextCount = values.0
+            nextScanDate = values.1 == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(values.1))
+        } else { nextCount = 0; nextScanDate = nil }
+        if indexedCount != nextCount { indexedCount = nextCount }
+        if scanDate != nextScanDate { scanDate = nextScanDate }
         for source in additionalSources?() ?? [] {
             var excludedTypes = CoverageStats()
             excludedTypes.buckets[.fileType] = source.store.read { source.store.coverage[.fileType] }

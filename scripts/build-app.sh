@@ -15,13 +15,13 @@ rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$BINARY_DIR/MacEverything" "$APP_PATH/Contents/MacOS/MacEverything"
 if [[ -f "$BINARY_DIR/maceverything-mcp" ]]; then
-    cp "$BINARY_DIR/maceverything-mcp" "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    cp "$BINARY_DIR/maceverything-mcp" "$APP_PATH/Contents/MacOS/everything-mcp"
 fi
 if [[ "$CONFIGURATION" == release ]]; then
     # Release bundles omit debug symbols containing local source paths.
     strip -S "$APP_PATH/Contents/MacOS/MacEverything"
-    if [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]]; then
-        strip -S "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    if [[ -f "$APP_PATH/Contents/MacOS/everything-mcp" ]]; then
+        strip -S "$APP_PATH/Contents/MacOS/everything-mcp"
     fi
 fi
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
@@ -56,17 +56,17 @@ for target in package["targets"]:
 ' "$BINARY_DIR" "$APP_PATH/Contents/Resources"
 SELF_SIGNED="Everything Self-Signed"
 if [[ "$CONFIGURATION" == debug ]]; then
-    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    [[ -f "$APP_PATH/Contents/MacOS/everything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/everything-mcp"
     codesign --force --sign - --identifier com.mali.maceverything.debug "$APP_PATH"
 elif [[ -n "${MACEVERYTHING_SIGN_IDENTITY:-}" ]]; then
-    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign "$MACEVERYTHING_SIGN_IDENTITY" --options runtime --timestamp "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    [[ -f "$APP_PATH/Contents/MacOS/everything-mcp" ]] && codesign --force --sign "$MACEVERYTHING_SIGN_IDENTITY" --options runtime --timestamp "$APP_PATH/Contents/MacOS/everything-mcp"
     codesign --force --sign "$MACEVERYTHING_SIGN_IDENTITY" --identifier com.mali.maceverything --options runtime --timestamp "$APP_PATH"
 elif security find-identity -v -p codesigning | grep -q "\"$SELF_SIGNED\""; then
     # Stable identity: macOS keeps Full Disk Access across updates. See scripts/create-signing-cert.sh.
-    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign "$SELF_SIGNED" "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    [[ -f "$APP_PATH/Contents/MacOS/everything-mcp" ]] && codesign --force --sign "$SELF_SIGNED" "$APP_PATH/Contents/MacOS/everything-mcp"
     codesign --force --sign "$SELF_SIGNED" --identifier com.mali.maceverything "$APP_PATH"
 else
-    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    [[ -f "$APP_PATH/Contents/MacOS/everything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/everything-mcp"
     codesign --force --sign - --identifier com.mali.maceverything "$APP_PATH"
 fi
 if [[ "$CONFIGURATION" == debug ]]; then

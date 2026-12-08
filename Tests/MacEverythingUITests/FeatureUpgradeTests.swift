@@ -138,12 +138,12 @@ final class FeatureUpgradeTests: XCTestCase {
             MCPConfigManager.setEnabled(true, for: .codex, at: codexURL)
             XCTAssertTrue(MCPConfigManager.isEnabled(for: .codex, at: codexURL))
             let enabledTOML = try String(contentsOf: codexURL, encoding: .utf8)
-            XCTAssertTrue(enabledTOML.contains("[mcp_servers.maceverything]"))
+            XCTAssertTrue(enabledTOML.contains("[mcp_servers.everything]"))
             XCTAssertTrue(enabledTOML.contains("[mcp_servers.other]"))
             MCPConfigManager.setEnabled(false, for: .codex, at: codexURL)
             XCTAssertFalse(MCPConfigManager.isEnabled(for: .codex, at: codexURL))
             let disabledTOML = try String(contentsOf: codexURL, encoding: .utf8)
-            XCTAssertFalse(disabledTOML.contains("[mcp_servers.maceverything]"))
+            XCTAssertFalse(disabledTOML.contains("[mcp_servers.everything]"))
             XCTAssertTrue(disabledTOML.contains("[mcp_servers.other]"))
         }
     }
@@ -209,6 +209,48 @@ final class FeatureUpgradeTests: XCTestCase {
             let flatItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
             XCTAssertEqual(flatItems.map(\.title), ["Flat Chat"])
             XCTAssertFalse(flatItems[0].isFolder)
+        }
+    }
+
+    func testCodexImporterReadsClosedWALDatabasesWithoutSidecars() throws {
+        try withTempDir { root in
+            let codexDir = root.appendingPathComponent(".codex")
+            try FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+            let stateURL = codexDir.appendingPathComponent("state_5.sqlite")
+            let historyURL = codexDir.appendingPathComponent("thread_history_1.sqlite")
+
+            do {
+                let state = try AITopicSQL(stateURL)
+                try state.run("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE threads(id TEXT PRIMARY KEY, title TEXT, name TEXT, cwd TEXT, updated_at INTEGER, rollout_path TEXT, archived INTEGER, first_user_message TEXT, thread_source TEXT, source TEXT);
+                INSERT INTO threads VALUES ('t-closed-wal', 'Original Title', 'Closed WAL Codex Chat', '/tmp/proj', 1796710598, '', 0, 'hello from codex', '', 'vscode');
+                """)
+            }
+            do {
+                let history = try AITopicSQL(historyURL)
+                try history.run("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE thread_items(thread_id TEXT, item_id TEXT, item_type TEXT, item_json TEXT, rollout_ordinal INTEGER);
+                INSERT INTO thread_items VALUES ('t-closed-wal', 'm1', 'userMessage', '{"type":"userMessage","content":[{"type":"text","text":"closed wal body needle"}]}', 1);
+                """)
+            }
+            // Simulate cleanly closed Codex/ChatGPT SQLite WAL databases with no -wal/-shm sidecars on disk.
+            for base in [stateURL, historyURL] {
+                try? FileManager.default.removeItem(atPath: base.path + "-wal")
+                try? FileManager.default.removeItem(atPath: base.path + "-shm")
+            }
+
+            let indexURL = root.appendingPathComponent("topics.sqlite")
+            let index = try AITopicIndex(url: indexURL)
+            let locations = AITopicLocations(home: root, codex: codexDir)
+            let indexer = AITopicIndexer(index: index, locations: locations)
+            try indexer.refresh(providers: [.codex])
+
+            let all = try index.search("", provider: .codex).topics
+            XCTAssertEqual(all.map(\.title), ["Closed WAL Codex Chat"])
+            let bodyHits = try index.search("closed wal body needle", provider: .codex).topics
+            XCTAssertEqual(bodyHits.map(\.id), ["t-closed-wal"])
         }
     }
 

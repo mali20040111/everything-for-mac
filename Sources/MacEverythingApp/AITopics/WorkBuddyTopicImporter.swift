@@ -46,7 +46,7 @@ final class WorkBuddyTopicImporter {
             return
         }
         let database = root.appendingPathComponent("workbuddy.db")
-        let source = try AITopicSQL(database, readOnly: true)
+        let source = try AITopicSQL.openReadOnlySource(database)
         let columns = try source.columns("sessions")
         guard ["id", "cwd", "user_id", "title", "status", "created_at", "updated_at", "deleted_at"].allSatisfy(columns.contains) else {
             throw AITopicError.database("Unsupported WorkBuddy session database")

@@ -399,7 +399,7 @@ public final class AITopicIndexer {
         let initialStamp: CodexFileStamp?
         if case .success(let stamp) = Self.codexFileStamp(url) { initialStamp = stamp }
         else { initialStamp = nil }
-        let source = try AITopicSQL(url, readOnly: true)
+        let source = try AITopicSQL.openReadOnlySource(url)
         let columns = try source.columns("threads")
         guard columns.contains("id"), columns.contains("title") else { throw AITopicError.database("Unsupported Codex thread database") }
         let sourceIdentity = initialStamp.map {
@@ -505,7 +505,7 @@ public final class AITopicIndexer {
         }
         guard var plan = codexHistoryPlan else { return true }
         if !plan.historyScanned {
-            if let url = database(locations.codex, prefix: "thread_history_"), let source = try? AITopicSQL(url, readOnly: true),
+            if let url = database(locations.codex, prefix: "thread_history_"), let source = try? AITopicSQL.openReadOnlySource(url),
                (try source.tables()).contains("thread_items") {
                 let columns = try source.columns("thread_items")
                 if ["thread_id", "item_id", "item_type", "item_json", "rollout_ordinal"].allSatisfy(columns.contains) {

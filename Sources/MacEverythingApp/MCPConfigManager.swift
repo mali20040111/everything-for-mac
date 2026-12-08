@@ -66,14 +66,15 @@ enum MCPClient: String, CaseIterable, Identifiable {
 }
 
 enum MCPConfigManager {
-    static let serverKey = "maceverything"
+    static let serverKey = "everything"
+    private static let legacyServerKeys = ["maceverything", "oilfind"]
 
     static var mcpBinaryPath: String {
         if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            let bundled = execDir.appendingPathComponent("maceverything-mcp").path
+            let bundled = execDir.appendingPathComponent("everything-mcp").path
             if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
         }
-        return "/Applications/Everything.app/Contents/MacOS/maceverything-mcp"
+        return "/Applications/Everything.app/Contents/MacOS/everything-mcp"
     }
 
     static var detectedClients: [MCPClient] {
@@ -110,6 +111,7 @@ enum MCPConfigManager {
     }
 
     private static let codexSectionHeader = "[mcp_servers.\(serverKey)]"
+    private static let removableCodexHeaders = Set([codexSectionHeader] + legacyServerKeys.map { "[mcp_servers.\($0)]" })
 
     private static func isCodexTOMLEnabled(at url: URL) -> Bool {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else { return false }
@@ -124,7 +126,7 @@ enum MCPConfigManager {
         var skipping = false
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed == codexSectionHeader {
+            if removableCodexHeaders.contains(trimmed) {
                 skipping = true
                 continue
             }
@@ -154,6 +156,7 @@ enum MCPConfigManager {
         var root = readJSON(at: url) ?? [:]
         if client == .opencode {
             var mcp = root["mcp"] as? [String: Any] ?? [:]
+            for legacy in legacyServerKeys { mcp.removeValue(forKey: legacy) }
             mcp[serverKey] = [
                 "type": "local",
                 "command": [mcpBinaryPath],
@@ -162,6 +165,7 @@ enum MCPConfigManager {
             root["mcp"] = mcp
         } else {
             var servers = root["mcpServers"] as? [String: Any] ?? [:]
+            for legacy in legacyServerKeys { servers.removeValue(forKey: legacy) }
             servers[serverKey] = [
                 "command": mcpBinaryPath,
                 "args": [String]()
@@ -176,10 +180,12 @@ enum MCPConfigManager {
         if client == .opencode {
             guard var mcp = root["mcp"] as? [String: Any] else { return }
             mcp.removeValue(forKey: serverKey)
+            for legacy in legacyServerKeys { mcp.removeValue(forKey: legacy) }
             if mcp.isEmpty { root.removeValue(forKey: "mcp") } else { root["mcp"] = mcp }
         } else {
             guard var servers = root["mcpServers"] as? [String: Any] else { return }
             servers.removeValue(forKey: serverKey)
+            for legacy in legacyServerKeys { servers.removeValue(forKey: legacy) }
             if servers.isEmpty { root.removeValue(forKey: "mcpServers") } else { root["mcpServers"] = servers }
         }
         writeJSON(root, to: url)
@@ -201,10 +207,10 @@ enum MCPConfigManager {
 struct MCPSettingsView: View {
     @ObservedObject var model: SettingsModel
     @State private var copied = false
+    @State private var detectedClients: [MCPClient] = []
     @State private var clientStates: [MCPClient: Bool] = [:]
 
     var body: some View {
-        let clients = MCPConfigManager.detectedClients
         Group {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
@@ -223,7 +229,7 @@ struct MCPSettingsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if clients.isEmpty {
+            if detectedClients.isEmpty {
                 Text(L10n.text("mcp.noClients"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -232,7 +238,7 @@ struct MCPSettingsView: View {
                 Text(L10n.text("mcp.clientsHint"))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                ForEach(clients) { client in
+                ForEach(detectedClients) { client in
                     Toggle(client.displayName, isOn: Binding(
                         get: { clientStates[client] ?? MCPConfigManager.isEnabled(for: client) },
                         set: { value in
@@ -243,24 +249,34 @@ struct MCPSettingsView: View {
                     .padding(.vertical, 3)
                 }
             }
-            HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L10n.text("mcp.binaryLabel"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L10n.text(copied ? "mcp.copied" : "mcp.copyPath")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(MCPConfigManager.mcpBinaryPath, forType: .string)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    }
+                    .controlSize(.small)
+                }
                 Text(MCPConfigManager.mcpBinaryPath)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                Spacer()
-                Button(L10n.text(copied ? "mcp.copied" : "mcp.copyPath")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(MCPConfigManager.mcpBinaryPath, forType: .string)
-                    copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                }
+                    .help(MCPConfigManager.mcpBinaryPath)
             }
+            .padding(.vertical, 2)
         }
         .onAppear {
-            for client in MCPConfigManager.detectedClients {
+            let clients = MCPConfigManager.detectedClients
+            detectedClients = clients
+            for client in clients {
                 clientStates[client] = MCPConfigManager.isEnabled(for: client)
             }
         }

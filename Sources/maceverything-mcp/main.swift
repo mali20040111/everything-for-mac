@@ -4,7 +4,7 @@ import Darwin
 /// Everything MCP Server — lightweight stdio JSON-RPC 2.0 proxy forwarding to Everything.app
 /// over an owner-only (0600) Unix Domain Socket.
 private let protocolVersion = "2025-03-26"
-private let serverName = "maceverything-mcp"
+private let serverName = "everything-mcp"
 private let serverVersion = "1.0.0"
 
 private var socketPath: String {

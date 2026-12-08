@@ -66,37 +66,50 @@ public enum Presentation {
         return path
     }
 
+    private static let englishMonths = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    private static func twoDigits(_ value: Int) -> String {
+        value < 10 ? "0\(value)" : "\(value)"
+    }
+
     public static func dateText(_ date: Date, now: Date, calendar: Calendar, chinese: Bool) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: chinese ? "zh_CN" : "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        if calendar.isDate(date, inSameDayAs: now) {
-            formatter.dateFormat = "HH:mm"
-            return (chinese ? "今天 " : "Today ") + formatter.string(from: date)
+        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let nowComps = calendar.dateComponents([.year, .month, .day], from: now)
+        let hour = comps.hour ?? 0, minute = comps.minute ?? 0
+        if comps.year == nowComps.year && comps.month == nowComps.month && comps.day == nowComps.day {
+            return (chinese ? "今天 " : "Today ") + twoDigits(hour) + ":" + twoDigits(minute)
         }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            formatter.dateFormat = "HH:mm"
-            return (chinese ? "昨天 " : "Yesterday ") + formatter.string(from: date)
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now) {
+            let yComps = calendar.dateComponents([.year, .month, .day], from: yesterday)
+            if comps.year == yComps.year && comps.month == yComps.month && comps.day == yComps.day {
+                return (chinese ? "昨天 " : "Yesterday ") + twoDigits(hour) + ":" + twoDigits(minute)
+            }
         }
-        formatter.dateFormat = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-            ? (chinese ? "M月d日" : "MMM d") : "yyyy/M/d"
-        return formatter.string(from: date)
+        let year = comps.year ?? 1970, month = comps.month ?? 1, day = comps.day ?? 1
+        if year == nowComps.year {
+            if chinese { return "\(month)月\(day)日" }
+            let monthName = (1...12).contains(month) ? englishMonths[month] : "\(month)"
+            return "\(monthName) \(day)"
+        }
+        return "\(year)/\(month)/\(day)"
     }
 
     public static func sizeText(_ bytes: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
     }
     public static func countText(_ n: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = true
-        formatter.groupingSeparator = ","
-        formatter.groupingSize = 3
-        formatter.secondaryGroupingSize = 3
-        formatter.maximumFractionDigits = 0
-        return formatter.string(from: NSNumber(value: n)) ?? String(n)
+        if n > -1000 && n < 1000 { return String(n) }
+        let negative = n < 0
+        let digits = Array(String(negative ? -n : n).utf8)
+        let count = digits.count
+        var out: [UInt8] = []
+        out.reserveCapacity(count + (count - 1) / 3 + (negative ? 1 : 0))
+        if negative { out.append(45) }
+        for i in 0..<count {
+            if i > 0 && (count - i) % 3 == 0 { out.append(44) }
+            out.append(digits[i])
+        }
+        return String(decoding: out, as: UTF8.self)
     }
     public static func elapsedText(_ ms: Double) -> String {
         String(format: ms < 10 ? "%.1f" : "%.0f", locale: Locale(identifier: "en_US_POSIX"), ms)

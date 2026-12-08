@@ -79,8 +79,8 @@
   </picture>
 </p>
 
-### 5. 内置本地 MCP Server（`maceverything-mcp`）
-- 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/maceverything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Everything/ipc.sock`）通信。
+### 5. 内置本地 MCP Server（`everything-mcp`）
+- 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/everything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Everything/ipc.sock`）通信。
 - 设置页提供 **一键客户端配置**（支持 **Claude Code、Claude Desktop、Codex、Antigravity、Cursor、OpenCode**，自动只显示本机已安装客户端）。
 
 ---
@@ -126,7 +126,7 @@
 | `search_ai_topics` | 全文检索本地 AI 历史对话（支持按平台筛选） |
 | `read_ai_topic` | 读取命中 AI 话题的最新消息内容 |
 
-在应用 **设置 → 本地 MCP 服务** 中即可一键为本机已安装的 AI 客户端写入配置，也可手动将命令指向 `/Applications/Everything.app/Contents/MacOS/maceverything-mcp`。
+在应用 **设置 → 本地 MCP 服务** 中即可一键为本机已安装的 AI 客户端写入配置，也可手动将命令指向 `/Applications/Everything.app/Contents/MacOS/everything-mcp`。
 
 ---
 
@@ -203,7 +203,7 @@ scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.
   - `Sources/CMacEverything` — 64B NEON 搜索、融合打分、整词匹配、预取、`getattrlistbulk`、SWAR/SplitMix64 哈希与向量化校验
   - `Sources/MacEverythingCore` — 扫描、SoA 索引、编译期静态 `PinyinTable`、查询解析、O(N) 桶排序搜索、FSEvents 同步、`F_NOCACHE` 持久化、`FrecencyStore`
   - `Sources/MacEverythingApp` — AppKit 面板、`SearchField` 语法高亮与 Ghost 补全、`PreviewPane`、`LocalIPCServer`、`MCPConfigManager`、`DeveloperActions`、`SavedSearches`、设置与 `AITopics/`
-  - `Sources/maceverything-mcp` — 零依赖独立 MCP stdio 服务（随 `Everything.app` 打包签名）
+  - `Sources/everything-mcp` — 零依赖独立 MCP stdio 服务（随 `Everything.app` 打包签名）
   - `Sources/maceverything-cli` — 命令行扫描、查询校验与单盘/多盘性能基准工具
 
 更多文档：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md)。

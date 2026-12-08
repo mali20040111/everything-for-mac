@@ -203,7 +203,12 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if view.window?.isVisible == true { startSearch(preserveSelection: true) }
         else { refreshProgress() }
     }
-    func panelDidHide() { recordCurrentQuery(); searchField.ghostSuffix = nil; additionalSearchProvider?.visibilityChanged(false) }
+    func panelDidHide() {
+        recordCurrentQuery()
+        searchField.ghostSuffix = nil
+        previewPane?.clear()
+        additionalSearchProvider?.visibilityChanged(false)
+    }
     private let additionalQueue = DispatchQueue(label: "com.mali.maceverything.additional", qos: .userInitiated)
     private let supplementQueue = DispatchQueue(label: "com.mali.maceverything.supplement", qos: .userInteractive)
     var additionalSources: (() -> [SearchSource])?
@@ -438,7 +443,10 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if additionalSearchProvider?.isEnabled != true, let result = results.result, result.isCurrent(sources),
            (result.single != nil || result.multiple != nil || sources.isEmpty),
            result.query.raw == currentQuery.raw, !currentQuery.isTimeDependent,
-           Date().timeIntervalSince(result.createdAt) <= 600 { return }
+           Date().timeIntervalSince(result.createdAt) <= 600 {
+            if previewPaneVisible { refreshPreviewPane() }
+            return
+        }
         startSearch(preserveSelection: true)
     }
     func indexChanged() {

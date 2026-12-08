@@ -21,19 +21,84 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
     }
     func visibilityChanged(_ visible: Bool) { manager.visibilityChanged(visible) }
     func backgroundIndexingChanged(_ busy: Bool) { manager.backgroundIndexingChanged(busy) }
+    func loadPreview(for itemID: String, completion: @escaping (String, [String]) -> Void) {
+        manager.loadPreview(for: itemID) { topic, messages in
+            completion(topic?.project ?? "", messages)
+        }
+    }
     func availableItems(from items: [AdditionalSearchItem]) -> [AdditionalSearchItem] {
         guard isEnabled else { return [] }
         let scopes = Set(manager.enabledProviders.map(\.rawValue))
         return items.filter { item in item.availabilityScope.map(scopes.contains) ?? false }
     }
+    struct TopicQueryPlan: Equatable {
+        let text: String
+        let terms: [String]
+        let modifiedRanges: [ClosedRange<UInt32>]
+    }
+
+    static func topicQuery(from query: Query) -> TopicQueryPlan? {
+        let raw = query.raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty || query.isEmpty {
+            return TopicQueryPlan(text: "", terms: [], modifiedRanges: [])
+        }
+        var hasSyntax = !query.diagnostics.isEmpty
+        var hasFileOnlyFilter = false
+        var positiveTerms: [String] = []
+        var modifiedRanges: [ClosedRange<UInt32>] = []
+        for clause in query.clauses {
+            if clause.alternatives.count != 1 { hasSyntax = true }
+            for atom in clause.alternatives {
+                if atom.negated {
+                    hasSyntax = true
+                    continue
+                }
+                switch atom.matcher {
+                case .name(let bytes, let cs):
+                    if cs { hasSyntax = true }
+                    let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { positiveTerms.append(text) }
+                case .modified(let range):
+                    hasSyntax = true
+                    modifiedRanges.append(range)
+                case .fileName(let bytes), .folderName(let bytes):
+                    hasSyntax = true
+                    hasFileOnlyFilter = true
+                    let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { positiveTerms.append(text) }
+                case .ext, .noExtension, .kind, .filesOnly, .foldersOnly, .size, .path, .glob, .regex:
+                    hasSyntax = true
+                    hasFileOnlyFilter = true
+                }
+            }
+        }
+        if !hasSyntax {
+            let terms = AITopicIndex.fold(query.raw).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            return TopicQueryPlan(text: query.raw, terms: terms, modifiedRanges: [])
+        }
+        if positiveTerms.isEmpty && modifiedRanges.isEmpty && hasFileOnlyFilter {
+            return nil
+        }
+        let text = positiveTerms.joined(separator: " ")
+        let terms = AITopicIndex.fold(text).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return TopicQueryPlan(text: text, terms: terms, modifiedRanges: modifiedRanges)
+    }
+
     func prepareSearch(_ query: Query, isCancelled: @escaping () -> Bool) -> () throws -> [AdditionalSearchItem] {
         let images = Dictionary(uniqueKeysWithValues: AITopicProvider.allCases.map { ($0, icons.image($0)) })
         let chinese = chinese
-        let terms = AITopicIndex.fold(query.raw).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard let plan = Self.topicQuery(from: query) else {
+            return { [] }
+        }
         return { [manager] in
-            let found = try manager.readSearch(query.raw, isCancelled: isCancelled)
+            let found = try manager.readSearch(plan.text, isCancelled: isCancelled)
             if isCancelled() { return [] }
-            return found.topics.map { topic in
+            let topics = plan.modifiedRanges.isEmpty ? found.topics : found.topics.filter { topic in
+                plan.modifiedRanges.allSatisfy { range in
+                    topic.modified >= Double(range.lowerBound) && topic.modified <= Double(range.upperBound)
+                }
+            }
+            return topics.map { topic in
                 let topicKey = topic.key
                 let actions = { () -> [AdditionalSearchAction] in
                     let definitions: [(AdditionalSearchAction.Kind, String)] = [(.open, "topicsOpen"), (.copy, "topicsCopyResume"), (.copyName, "topicsCopyTitle")]
@@ -56,7 +121,7 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                 let project = topic.project.isEmpty ? "" : " · " + URL(fileURLWithPath: topic.project).lastPathComponent
                 return AdditionalSearchItem(id: topicKey, title: topic.title.isEmpty ? L10n.text("topicsUntitled", chinese: chinese) : topic.title,
                     detail: topic.excerpt, location: topic.provider.name + project, modified: Date(timeIntervalSince1970: topic.modified),
-                    icon: images[topic.provider]!, relevance: Self.relevance(topic, terms: terms), availabilityScope: topic.provider.rawValue, actions: actions)
+                    icon: images[topic.provider]!, relevance: Self.relevance(topic, terms: plan.terms), availabilityScope: topic.provider.rawValue, actions: actions)
             }
         }
     }

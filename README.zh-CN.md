@@ -19,6 +19,19 @@
 
 Oil Find 是 macOS 上的文件搜索工具，思路和 Windows 上的 Everything 一样：自己给磁盘上的文件名建一份内存索引，不依赖 Spotlight。按 ⇧⌘F，屏幕正中弹出搜索框，每打一个字，结果就跟着出来；文件新建、改名、删除，索引都会实时更新。
 
+> **关于本 Fork（`custom/optimize` 分支）**
+> 本仓库 Fork 自原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)，遵循原项目 **MIT 许可证**（保留完整 [`LICENSE`](./LICENSE) 与版权声明）。本分支面向个人日常高频使用，在原免费开源版基础上做了以下性能优化与功能增强：
+>
+> - **核心搜索引擎与哈希性能重构**：ARM64 NEON 64B 展开子串扫描与单指令 ASCII 折叠、`nameOff[]` 指数跳跃/二分定位、C 层单遍融合扫描打分（`sift_scan_score_name` / `sift_filter_score_entries` / `sift_mark_descendant_dirs` / `sift_recent_chunk`）、相关度 O(N) 桶排序与直方图 Top-5000 截断、`ScratchPool` 缓冲池复用、多核并行最近文件查询、锚定前缀正则 SIMD 驱动、SWAR+SplitMix64+16 槽位预取哈希表、`MultiSearcher` 裸指针分段归并。Apple M4 实测（每条目内存仍 ~47 字节）：`buildHash` 快 **7.2×**、单盘高频查询 `a` 快 **10.2×**（13.4 ms → 1.3 ms）、锚定正则快 **14.2×**、234 万多盘 `a` 快 **10.7×**、`kind:image` 快 **8.8×**。
+> - **内置右侧混合预览窗格（`⌘P`）**：实时预览图片、PDF、代码/Markdown/配置语法高亮、文件夹目录、压缩包内容、Quick Look 缩略图与 AI 对话正文。
+> - **Frecency 常用度智能置顶**：按打开频率与时间衰减自动提升高频文件排位，并消除大结果集混合展示的主线程卡顿。
+> - **开发者快捷动作与收藏查询**：`⌘T` 在终端打开（Ghostty / Warp / iTerm2 / Terminal）、`⌘E` 在编辑器打开（Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode）、`⌘D` 收藏/取消收藏查询，以及空格/多选 Quick Look 预览增强。
+> - **更完整的索引范围与多语言匹配**：新增一键「Everything 全盘模式」及 `CoreServices/Applications`、废纸篓与缓存、挂载 `.dmg` 镜像开关；完善非 ASCII Unicode 大小写折叠与符号链接应用分类；唤起面板时自动同步检测完全磁盘访问权限。
+> - **本地 AI 话题搜索扩展**：在原有 Claude Code、Codex、WorkBuddy 基础上，新增 **Antigravity** 与 **DeepSeek Harness** 本地对话索引，支持已归档话题、拼音标题补充检索、`dm:` 时间过滤及预览窗格查看对话摘录。
+> - **自维护构建体验**：禁用官方自动更新避免覆盖本地编译版；`scripts/install.sh` 覆盖安装后自动清理 `build/` 并刷新 LaunchServices 记录，避免重复应用图标。
+>
+> 从源码构建并安装到 `/Applications/Oil Find.app`：执行 `scripts/install.sh`（需 macOS 14+ / Apple Silicon 与 Xcode Command Line Tools）。
+
 文件名搜索、已连接的外置磁盘搜索，以及本地 Claude Code、Codex 和 WorkBuddy 话题搜索都免费开源。「全部」会一起搜索文件和话题，也可以切到「AI 话题」分类只搜对话。搜图片和文档里的内容、搜已经拔掉的磁盘，是付费的 [Pro](#oil-find-pro) 功能。
 
 ## 为什么快

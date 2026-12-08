@@ -74,12 +74,13 @@ public enum Classifier {
         if type == 1 && isPackageExtension(name) { f |= SiftFlag.package }
         return f
     }
-    public static func inheritedForChildren(dirFlags: UInt8, dirName: UnsafeBufferPointer<UInt8>, dirDepth: UInt8, parentName: UnsafeBufferPointer<UInt8>, isHome: Bool) -> UInt8 {
+    public static func inheritedForChildren(dirFlags: UInt8, dirName: UnsafeBufferPointer<UInt8>, dirDepth: UInt8, parentName: UnsafeBufferPointer<UInt8>, isHome: Bool, isSystemApplications: Bool = false) -> UInt8 {
         var f = dirFlags & (SiftFlag.noise | SiftFlag.inPackage | SiftFlag.userArea)
         let isNoise = noiseBytes.contains { dirName.elementsEqual($0) }
         let isTopNoise = dirDepth == 1 && topNoiseBytes.contains { dirName.elementsEqual($0) }
         let isUserLibrary = dirDepth == 3 && dirName.elementsEqual("Library".utf8) && parentName.elementsEqual("Users".utf8)
-        if isNoise || dirFlags & SiftFlag.hidden != 0 || isTopNoise || isUserLibrary { f |= SiftFlag.noise }
+        if isSystemApplications { f &= ~SiftFlag.noise }
+        else if isNoise || dirFlags & SiftFlag.hidden != 0 || isTopNoise || isUserLibrary { f |= SiftFlag.noise }
         if dirFlags & SiftFlag.package != 0 { f |= SiftFlag.inPackage }
         if isHome { f |= SiftFlag.userArea }
         return f
@@ -87,7 +88,7 @@ public enum Classifier {
     static func kind(forExtension key: UInt64) -> UInt8 { kindKeys[key] ?? 0 }
     public static func kind(name: UnsafeBufferPointer<UInt8>, flags: UInt8) -> UInt8 {
         let ext = extensionKey(name)
-        if flags & SiftFlag.package != 0 && isAppExtension(name) { return 2 }
+        if (flags & SiftFlag.package != 0 || flags & SiftFlag.symlink != 0) && isAppExtension(name) { return 2 }
         if flags & SiftFlag.dir != 0 && flags & SiftFlag.package == 0 { return 1 }
         return kindKeys[ext] ?? 0
     }

@@ -16,44 +16,105 @@ static inline uint8_t fold(uint8_t x) { return (uint8_t)(x | (((uint8_t)(x - 'A'
 static inline int eq(uint8_t a, uint8_t b, int cs) { return cs ? a == b : fold(a) == b; }
 
 #if defined(__aarch64__)
-static inline uint8x16_t folded(uint8x16_t x, int cs) {
-    if (cs) return x;
-    uint8x16_t upper = vcltq_u8(vsubq_u8(x, vdupq_n_u8('A')), vdupq_n_u8(26));
-    return vorrq_u8(x, vandq_u8(upper, vdupq_n_u8(0x20)));
-}
 static inline uint64_t mask16(uint8x16_t x) {
     uint8x8_t y = vshrn_n_u16(vreinterpretq_u16_u8(x), 4);
     return vget_lane_u64(vreinterpret_u64_u8(y), 0);
 }
+static inline uint8x16_t cmp16(uint8x16_t v, uint8x16_t target, int do_fold) {
+    return vceqq_u8(do_fold ? vorrq_u8(v, vdupq_n_u8(0x20)) : v, target);
+}
 #endif
+static inline int verify_inner(const uint8_t *hay, size_t p, const uint8_t *needle, size_t nlen, int cs) {
+    for (size_t j = 1; j + 1 < nlen; j++) if (!eq(hay[p + j], needle[j], cs)) return 0;
+    return 1;
+}
 long sift_find(const uint8_t *hay, size_t len, size_t from, const uint8_t *needle, size_t nlen, int cs) {
     if (from > len) return -1;
     if (!nlen) return (long)from;
     if (nlen > len - from) return -1;
+    uint8_t n0 = needle[0], nt = needle[nlen - 1];
+    if (!cs && (((uint8_t)(n0 - 'A') < 26) || ((uint8_t)(nt - 'A') < 26))) return -1;
     size_t last = len - nlen, i = from;
 #if defined(__aarch64__)
-    uint8x16_t first = vdupq_n_u8(needle[0]), tail = vdupq_n_u8(needle[nlen-1]);
-    while (i <= last && last - i >= 15) {
-        uint8x16_t x = folded(vld1q_u8(hay + i), cs);
-        uint8x16_t y = nlen == 1 ? x : folded(vld1q_u8(hay + i + nlen - 1), cs);
-        uint64_t mask = mask16(vandq_u8(vceqq_u8(x, first), vceqq_u8(y, tail)));
-        while (mask) {
-            unsigned bit = (unsigned)__builtin_ctzll(mask);
-            size_t p = i + bit / 4;
-            size_t j = 1;
-            for (; j + 1 < nlen && eq(hay[p+j], needle[j], cs); j++);
-            if (j + 1 >= nlen) return (long)p;
-            mask &= ~((uint64_t)15 << (bit & ~3u));
+    int fold0 = !cs && ((uint8_t)(n0 - 'a') < 26);
+    int foldt = !cs && ((uint8_t)(nt - 'a') < 26);
+    uint8x16_t first = vdupq_n_u8(n0), tail = vdupq_n_u8(nt);
+    if (nlen == 1) {
+        while (i <= last && last - i >= 63) {
+            uint8x16_t m0 = cmp16(vld1q_u8(hay + i), first, fold0);
+            uint8x16_t m1 = cmp16(vld1q_u8(hay + i + 16), first, fold0);
+            uint8x16_t m2 = cmp16(vld1q_u8(hay + i + 32), first, fold0);
+            uint8x16_t m3 = cmp16(vld1q_u8(hay + i + 48), first, fold0);
+            if (vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3)))) {
+                uint64_t mk;
+                if ((mk = mask16(m0))) return (long)(i + (unsigned)__builtin_ctzll(mk) / 4);
+                if ((mk = mask16(m1))) return (long)(i + 16 + (unsigned)__builtin_ctzll(mk) / 4);
+                if ((mk = mask16(m2))) return (long)(i + 32 + (unsigned)__builtin_ctzll(mk) / 4);
+                if ((mk = mask16(m3))) return (long)(i + 48 + (unsigned)__builtin_ctzll(mk) / 4);
+            }
+            i += 64;
         }
-        i += 16;
+        while (i <= last && last - i >= 15) {
+            uint64_t mk = mask16(cmp16(vld1q_u8(hay + i), first, fold0));
+            if (mk) return (long)(i + (unsigned)__builtin_ctzll(mk) / 4);
+            i += 16;
+        }
+    } else {
+        size_t off_t = nlen - 1;
+        while (i <= last && last - i >= 63) {
+            uint8x16_t m0 = vandq_u8(cmp16(vld1q_u8(hay + i), first, fold0), cmp16(vld1q_u8(hay + i + off_t), tail, foldt));
+            uint8x16_t m1 = vandq_u8(cmp16(vld1q_u8(hay + i + 16), first, fold0), cmp16(vld1q_u8(hay + i + 16 + off_t), tail, foldt));
+            uint8x16_t m2 = vandq_u8(cmp16(vld1q_u8(hay + i + 32), first, fold0), cmp16(vld1q_u8(hay + i + 32 + off_t), tail, foldt));
+            uint8x16_t m3 = vandq_u8(cmp16(vld1q_u8(hay + i + 48), first, fold0), cmp16(vld1q_u8(hay + i + 48 + off_t), tail, foldt));
+            if (vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3)))) {
+                uint8x16_t ms[4] = { m0, m1, m2, m3 };
+                for (size_t k = 0; k < 4; k++) {
+                    uint64_t mask = mask16(ms[k]);
+                    while (mask) {
+                        unsigned bit = (unsigned)__builtin_ctzll(mask);
+                        size_t p = i + k * 16 + bit / 4;
+                        if (nlen == 2 || verify_inner(hay, p, needle, nlen, cs)) return (long)p;
+                        mask &= ~((uint64_t)15 << (bit & ~3u));
+                    }
+                }
+            }
+            i += 64;
+        }
+        while (i <= last && last - i >= 15) {
+            uint64_t mask = mask16(vandq_u8(cmp16(vld1q_u8(hay + i), first, fold0), cmp16(vld1q_u8(hay + i + off_t), tail, foldt)));
+            while (mask) {
+                unsigned bit = (unsigned)__builtin_ctzll(mask);
+                size_t p = i + bit / 4;
+                if (nlen == 2 || verify_inner(hay, p, needle, nlen, cs)) return (long)p;
+                mask &= ~((uint64_t)15 << (bit & ~3u));
+            }
+            i += 16;
+        }
     }
 #endif
     for (; i <= last; i++) {
-        size_t j = 0;
-        for (; j < nlen && eq(hay[i+j], needle[j], cs); j++);
-        if (j == nlen) return (long)i;
+        if (eq(hay[i], n0, cs) && eq(hay[i + nlen - 1], nt, cs) && (nlen <= 2 || verify_inner(hay, i, needle, nlen, cs))) return (long)i;
     }
     return -1;
+}
+static inline uint32_t locate_entry(const uint32_t *off, uint32_t e, uint32_t e1, size_t p) {
+    if (e < e1 && off[e + 1] > p) return e;
+    if (e + 1 < e1 && off[e + 2] > p) return e + 1;
+    if (e + 2 < e1 && off[e + 3] > p) return e + 2;
+    uint32_t lo = e + 3;
+    if (lo < e1 && off[lo + 1] > p) return lo;
+    uint32_t step = 4, hi = e1;
+    while (lo < hi && off[lo + 1] <= p) {
+        uint32_t next = (hi - lo > step) ? lo + step : hi;
+        if (next == hi || off[next + 1] > p) { hi = next; break; }
+        lo = next; step <<= 1;
+    }
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1);
+        if (off[mid + 1] <= p) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 size_t sift_scan_entries(const uint8_t *blob, const uint32_t *off, uint32_t e0, uint32_t e1, const uint8_t *needle, size_t nlen, int cs, uint32_t *out, size_t cap, uint32_t *resume) {
     uint32_t e=e0; size_t pos=off[e0], end=off[e1], count=0;
@@ -61,7 +122,7 @@ size_t sift_scan_entries(const uint8_t *blob, const uint32_t *off, uint32_t e0, 
         long found=sift_find(blob,end,pos,needle,nlen,cs);
         if (found<0) { e=e1; break; }
         size_t p=(size_t)found;
-        while (e<e1 && off[e+1]<=p) e++;
+        e=locate_entry(off,e,e1,p);
         if (e>=e1) break;
         if (p+nlen<=off[e+1]) { out[count++]=e++; pos=off[e]; }
         else pos=p+1;
@@ -73,7 +134,7 @@ size_t sift_filter_entries(uint32_t e0,uint32_t e1,const uint8_t *flags,
                            const uint8_t *path_mask,uint32_t *out) {
     size_t count=0;
     for(uint32_t i=e0;i<e1;i++) {
-        if((flags[i]&8) || !(kind_mask & (1u<<kind[i])) || (path_mask && !path_mask[i]))continue;
+        if((flags[i]&8) || !(kind_mask & (1u<<kind[i])) || (path_mask && !(path_mask[i]&1)))continue;
         out[count++]=i;
     }
     return count;
@@ -105,41 +166,49 @@ int sift_has_ancestor(uint32_t id, const uint32_t *parents, const uint8_t *names
     }
     return 0;
 }
+static inline int is_boundary(const uint8_t *name, size_t p) {
+    uint8_t a = name[p - 1], b = name[p];
+    return a==' '||a=='-'||a=='_'||a=='.'||a=='('||a=='['||a=='+'||a==',' ||
+           (a>='a'&&a<='z'&&b>='A'&&b<='Z') || (a<0x80&&b>=0x80) ||
+           ((a>='0'&&a<='9')&&((b>='a'&&b<='z')||(b>='A'&&b<='Z'))) ||
+           ((b>='0'&&b<='9')&&((a>='a'&&a<='z')||(a>='A'&&a<='Z')));
+}
+static inline int quality_from_pos(const uint8_t *name, size_t len, size_t rel, const uint8_t *needle, size_t nlen, int cs) {
+    if (!rel) {
+        if (nlen == len) return 4;
+        return (name[nlen] == '.' && !memchr(name + nlen + 1, '.', len - nlen - 1)) ? 4 : 3;
+    }
+    if (is_boundary(name, rel)) return 2;
+    size_t next = rel + 1;
+    if (nlen == 1) {
+        uint8_t n0 = needle[0];
+        for (size_t p = next; p < len; p++) {
+            if (eq(name[p], n0, cs) && is_boundary(name, p)) return 2;
+        }
+        return 1;
+    }
+    if (len - next < 32) {
+        uint8_t n0 = needle[0], nt = needle[nlen - 1];
+        size_t last = len - nlen;
+        for (size_t p = next; p <= last; p++) {
+            if (eq(name[p], n0, cs) && eq(name[p + nlen - 1], nt, cs) &&
+                (nlen == 2 || verify_inner(name, p, needle, nlen, cs)) && is_boundary(name, p)) return 2;
+        }
+        return 1;
+    }
+    while (next + nlen <= len) {
+        long found = sift_find(name, len, next, needle, nlen, cs);
+        if (found < 0) break;
+        if (is_boundary(name, (size_t)found)) return 2;
+        next = (size_t)found + 1;
+    }
+    return 1;
+}
 int sift_match_quality(const uint8_t *name,size_t len,const uint8_t *needle,size_t nlen,int cs) {
     if (!nlen || nlen>len) return 0;
-    int best=0;
-    for(size_t p=0;p<=len-nlen;p++) {
-        if (len<=64 || nlen<=2) {
-            /* Avoid restarting the SIMD finder for each short-name match. */
-            if(!eq(name[p],needle[0],cs)) continue;
-            if(nlen>1) {
-                if(!eq(name[p+nlen-1],needle[nlen-1],cs)) continue;
-                size_t j=1;
-                for(;j+1<nlen && eq(name[p+j],needle[j],cs);j++);
-                if(j+1<nlen) continue;
-            }
-        } else {
-            long found=sift_find(name,len,p,needle,nlen,cs);
-            if(found<0) break;
-            p=(size_t)found;
-        }
-        int q=1;
-        if (!p) {
-            q=3;
-            if (nlen==len) q=4;
-            else if (name[nlen]=='.' && !memchr(name+nlen+1,'.',len-nlen-1)) q=4;
-        } else {
-            uint8_t a=name[p-1], b=name[p];
-            if (a==' '||a=='-'||a=='_'||a=='.'||a=='('||a=='['||a=='+'||a==',' ||
-                (a>='a'&&a<='z'&&b>='A'&&b<='Z') || (a<0x80&&b>=0x80) ||
-                ((a>='0'&&a<='9')&&((b>='a'&&b<='z')||(b>='A'&&b<='Z'))) ||
-                ((b>='0'&&b<='9')&&((a>='a'&&a<='z')||(a>='A'&&a<='Z')))) q=2;
-        }
-        if (q>best) best=q;
-        /* Later positions cannot improve a prefix or a word-boundary hit. */
-        if (best>=2) break;
-    }
-    return best;
+    long first = sift_find(name, len, 0, needle, nlen, cs);
+    if (first < 0) return 0;
+    return quality_from_pos(name, len, (size_t)first, needle, nlen, cs);
 }
 static size_t utf8step(const uint8_t *s,size_t n,size_t p) {
     if (p>=n) return p; size_t q=p+1; while(q<n && (s[q]&0xc0)==0x80) q++; return q;
@@ -171,6 +240,28 @@ int sift_name_compare(const uint8_t *a,size_t alen,const uint8_t *b,size_t blen)
     return i==alen?(j==blen?0:-1):1;
 }
 
+static inline int32_t score_meta(int base, uint8_t f, uint8_t k, uint8_t d, uint32_t mt, uint32_t now) {
+    int score = base;
+    if ((f & 0x80) && !(f & (0x10 | 0x20 | 0x04))) score += 60;
+    if (k == 2) score += 150;
+    if (k == 1) score += 20;
+    uint32_t age = now >= mt ? now - mt : 0;
+    if (age <= 86400) score += 60;
+    else if (age <= 604800) score += 45;
+    else if (age <= 2592000) score += 30;
+    else if (age <= 31536000) score += 10;
+    if (f & 0x10) score -= 350;
+    if (f & 0x20) score -= 300;
+    if (f & 0x04) score -= 200;
+    score -= 5 * (d < 16 ? d : 16);
+    return score;
+}
+static inline void hist_add(uint32_t *hist, int32_t score) {
+    if (!hist) return;
+    int32_t b = OILFIND_SCORE_MAX - score;
+    if (b < 0) b = 0; else if ((size_t)b >= OILFIND_SCORE_BUCKETS) b = (int32_t)OILFIND_SCORE_BUCKETS - 1;
+    hist[b]++;
+}
 void sift_score_name_batch(const uint32_t *ids,size_t count,const uint8_t *names,const uint32_t *name_off,
                            const uint8_t *flags,const uint8_t *kind,const uint8_t *depth,const uint32_t *mtime,
                            const uint8_t *needle,size_t needle_len,int cs,uint32_t now,int32_t *scores) {
@@ -187,22 +278,149 @@ void sift_score_name_batch(const uint32_t *ids,size_t count,const uint8_t *names
             }
             continue;
         }
-        int score=base[quality]-(int)(2*((len>needle_len && len-needle_len<64)?len-needle_len:(len>needle_len?64:0)));
-        uint8_t f=flags[id];
-        if((f&0x80) && !(f&(0x10|0x20|0x04)))score+=60;
-        if(kind[id]==2)score+=150;
-        if(kind[id]==1)score+=20;
-        uint32_t age=now>=mtime[id]?now-mtime[id]:0;
-        if(age<=86400)score+=60;
-        else if(age<=604800)score+=45;
-        else if(age<=2592000)score+=30;
-        else if(age<=31536000)score+=10;
-        if(f&0x10)score-=350;
-        if(f&0x20)score-=300;
-        if(f&0x04)score-=200;
-        score-=5*(depth[id]<16?depth[id]:16);
-        scores[j]=score;
+        int b=base[quality]-(int)(2*((len>needle_len && len-needle_len<64)?len-needle_len:(len>needle_len?64:0)));
+        scores[j]=score_meta(b,flags[id],kind[id],depth[id],mtime[id],now);
     }
+}
+size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
+                            const uint8_t *flags, const uint8_t *kind,
+                            const uint8_t *depth, const uint32_t *mtime,
+                            uint32_t e0, uint32_t e1, int filter_kind,
+                            const uint8_t *needle, size_t nlen, int cs,
+                            uint32_t now, SiftRanked *out, size_t cap,
+                            uint32_t *resume, uint32_t *hist) {
+    static const int base[5] = {0, 400, 600, 800, 1000};
+    uint32_t e = e0; size_t pos = name_off[e0], end = name_off[e1], count = 0;
+    while (e < e1 && count < cap) {
+        long found = sift_find(names, end, pos, needle, nlen, cs);
+        if (found < 0) { e = e1; break; }
+        size_t p = (size_t)found;
+        e = locate_entry(name_off, e, e1, p);
+        if (e >= e1) break;
+        size_t start = name_off[e], stop = name_off[e + 1];
+        if (p + nlen <= stop) {
+            uint8_t f = flags[e], k = kind[e];
+            if (!(f & 8) && (filter_kind < 0 || k == (uint8_t)filter_kind)) {
+                size_t len = stop - start;
+                int q = quality_from_pos(names + start, len, p - start, needle, nlen, cs);
+                int b = base[q] - (int)(2 * ((len > nlen && len - nlen < 64) ? len - nlen : (len > nlen ? 64 : 0)));
+                int32_t score = score_meta(b, f, k, depth[e], mtime[e], now);
+                out[count++] = (SiftRanked){ e, score };
+                hist_add(hist, score);
+            }
+            e++; pos = stop;
+        } else {
+            pos = p + 1;
+        }
+    }
+    *resume = e;
+    return count;
+}
+size_t sift_filter_score_entries(uint32_t e0, uint32_t e1,
+                                 const uint8_t *flags, const uint8_t *kind,
+                                 const uint8_t *depth, const uint32_t *mtime,
+                                 uint16_t kind_mask, const uint8_t *path_mask,
+                                 int score_relevance, uint32_t now,
+                                 SiftRanked *out, size_t cap,
+                                 uint32_t *resume, uint32_t *hist) {
+    size_t count = 0;
+    uint32_t i = e0;
+    for (; i < e1 && count < cap; i++) {
+        uint8_t f = flags[i], k = kind[i];
+        if ((f & 8) || !(kind_mask & (1u << k)) || (path_mask && !(path_mask[i] & 1))) continue;
+        int32_t score = score_relevance ? score_meta(400, f, k, depth[i], mtime[i], now) : 0;
+        out[count++] = (SiftRanked){ i, score };
+        if (score_relevance) hist_add(hist, score);
+    }
+    *resume = i;
+    return count;
+}
+int sift_mark_descendant_dirs(uint32_t e0, uint32_t e1, const uint8_t *flags,
+                              const uint32_t *parents, const uint8_t *names, const uint32_t *name_off,
+                              const SiftSpan *components, size_t comp_count, uint8_t *mask) {
+    int found = 0;
+    size_t last = comp_count - 2;
+    const uint8_t *c0 = components[last].bytes;
+    size_t c0len = components[last].count;
+    for (uint32_t i = e0; i < e1; i++) {
+        if (!(flags[i] & 1)) { mask[i] = 0; continue; }
+        uint32_t e = i;
+        if (c0len > 0) {
+            size_t s = name_off[e], len = name_off[e + 1] - s;
+            int hit = last == 0 ? sift_has_suffix(names + s, len, c0, c0len, 0)
+                                : sift_equals(names + s, len, c0, c0len, 0);
+            if (!hit) { mask[i] = 0; continue; }
+        }
+        int okay = 1;
+        for (size_t k = last; k > 0; ) {
+            k--;
+            if (e == 0) { okay = 0; break; }
+            e = parents[e];
+            const uint8_t *cb = components[k].bytes;
+            size_t clen = components[k].count;
+            if (clen > 0) {
+                size_t s = name_off[e], len = name_off[e + 1] - s;
+                int hit = k == 0 ? sift_has_suffix(names + s, len, cb, clen, 0)
+                                 : sift_equals(names + s, len, cb, clen, 0);
+                if (!hit) { okay = 0; break; }
+            }
+        }
+        if (okay) { mask[i] = 2; found = 1; } else mask[i] = 0;
+    }
+    return found;
+}
+void sift_propagate_mask(uint8_t *mask, const uint32_t *parents, size_t count) {
+    if (!count) return;
+    mask[0] &= 2;
+    for (size_t i = 1; i < count; i++) {
+        mask[i] = (uint8_t)((mask[i] & 2) | (mask[parents[i]] != 0 ? 1 : 0));
+    }
+}
+static inline int recent_better(uint32_t a, uint32_t b, const uint32_t *mtime) {
+    uint32_t ma = mtime[a], mb = mtime[b];
+    return ma == mb ? a < b : ma > mb;
+}
+size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
+                         const uint8_t *flags, const uint8_t *kind, const uint32_t *mtime,
+                         int require_user_area, int is_folders, int filter_kind,
+                         uint32_t *out, size_t cap, int bounded) {
+    size_t n = 0;
+    uint32_t worst_mt = 0, worst_id = UINT32_MAX;
+    for (uint32_t i = e0; i < e1; i++) {
+        uint8_t f = flags[i];
+        if (f & (0x08 | 0x10 | 0x20 | 0x04)) continue;
+        if (require_user_area && !(f & 0x80)) continue;
+        uint8_t k = kind[i];
+        if (!is_folders && k == 1) continue;
+        if (filter_kind >= 0 && k != (uint8_t)filter_kind) continue;
+        if (!bounded) {
+            if (n < cap) out[n++] = i;
+            continue;
+        }
+        if (n < cap) {
+            out[n++] = i;
+            size_t cur = n - 1;
+            while (cur > 0) {
+                size_t p = (cur - 1) >> 1;
+                if (!recent_better(out[p], out[cur], mtime)) break;
+                uint32_t t = out[p]; out[p] = out[cur]; out[cur] = t; cur = p;
+            }
+            if (n == cap) { worst_id = out[0]; worst_mt = mtime[worst_id]; }
+        } else {
+            uint32_t mt = mtime[i];
+            if (mt < worst_mt || (mt == worst_mt && i >= worst_id)) continue;
+            out[0] = i;
+            size_t cur = 0;
+            while (cur * 2 + 1 < n) {
+                size_t c = cur * 2 + 1;
+                if (c + 1 < n && recent_better(out[c], out[c + 1], mtime)) c++;
+                if (!recent_better(out[cur], out[c], mtime)) break;
+                uint32_t t = out[cur]; out[cur] = out[c]; out[c] = t; cur = c;
+            }
+            worst_id = out[0]; worst_mt = mtime[worst_id];
+        }
+    }
+    return n;
 }
 
 void sift_exclude_name_batch(const uint32_t *ids, size_t count,
@@ -276,18 +494,55 @@ int sift_read_dir(int fd,void *scratch,size_t scratch_size,oilfind_dirent *out,i
     return n;
 }
 
+static inline uint64_t fold8(uint64_t w) {
+    uint64_t hi = w & UINT64_C(0x8080808080808080);
+    uint64_t lo = w & UINT64_C(0x7F7F7F7F7F7F7F7F);
+    uint64_t geA = (lo + UINT64_C(0x3F3F3F3F3F3F3F3F)) & UINT64_C(0x8080808080808080);
+    uint64_t gtZ = (lo + UINT64_C(0x2525252525252525)) & UINT64_C(0x8080808080808080);
+    return w | (((geA & ~gtZ) & ~hi) >> 2);
+}
 uint64_t sift_entry_hash(uint32_t parent, const uint8_t *name, size_t len, int case_sensitive) {
-    uint64_t h=UINT64_C(0xcbf29ce484222325);
-    for(unsigned i=0;i<4;i++) h=(h^((parent>>(8*i))&255))*UINT64_C(0x100000001b3);
-    for(size_t i=0;i<len;i++) h=(h^(case_sensitive?name[i]:fold(name[i])))*UINT64_C(0x100000001b3);
+    uint64_t h = ((uint64_t)parent * UINT64_C(0x9E3779B97F4A7C15)) ^ ((uint64_t)len * UINT64_C(0xBF58476D1CE4E5B9));
+    size_t i = 0;
+    for (; i + 8 <= len; i += 8) {
+        uint64_t w; memcpy(&w, name + i, 8);
+        if (!case_sensitive) w = fold8(w);
+        h = (h ^ w) * UINT64_C(0x9E3779B97F4A7C15);
+        h ^= h >> 31;
+    }
+    if (i < len) {
+        uint64_t tail = 0;
+        for (size_t shift = 0; i < len; i++, shift += 8) {
+            tail |= (uint64_t)(case_sensitive ? name[i] : fold(name[i])) << shift;
+        }
+        h = (h ^ tail) * UINT64_C(0x9E3779B97F4A7C15);
+    }
+    h ^= h >> 33;
+    h *= UINT64_C(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h *= UINT64_C(0xc4ceb9fe1a85ec53);
+    h ^= h >> 33;
     return h;
 }
 void sift_build_hash(uint32_t *table,size_t capacity,const uint32_t *parents,
                      const uint8_t *names,const uint32_t *offsets,size_t count,
                      int case_sensitive) {
     memset(table,255,capacity*sizeof(uint32_t));
+    size_t slots[16];
+    size_t pre = count < 16 ? count : 16;
+    for(size_t i=0;i<pre;i++) {
+        size_t s=(size_t)(((__uint128_t)sift_entry_hash(parents[i],names+offsets[i],offsets[i+1]-offsets[i],case_sensitive)*capacity)>>64);
+        slots[i]=s;
+        __builtin_prefetch(&table[s], 1, 0);
+    }
     for(size_t i=0;i<count;i++) {
-        size_t slot=(size_t)(((__uint128_t)sift_entry_hash(parents[i],names+offsets[i],offsets[i+1]-offsets[i],case_sensitive)*capacity)>>64);
+        size_t slot=slots[i&15];
+        if(i+16<count) {
+            size_t j=i+16;
+            size_t ns=(size_t)(((__uint128_t)sift_entry_hash(parents[j],names+offsets[j],offsets[j+1]-offsets[j],case_sensitive)*capacity)>>64);
+            slots[j&15]=ns;
+            __builtin_prefetch(&table[ns], 1, 0);
+        }
         while(table[slot]!=UINT32_MAX) slot=slot+1==capacity?0:slot+1;
         table[slot]=(uint32_t)i;
     }

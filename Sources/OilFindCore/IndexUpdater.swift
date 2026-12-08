@@ -170,7 +170,8 @@ public final class IndexUpdater {
         var inheritedChanges = Set<UInt32>()
         func childInheritance(_ i: UInt32) -> UInt8 {
             let n = Int(i)
-            return Classifier.inheritedForChildren(dirFlags: store.flags[n], dirName: store.nameBytes(i), dirDepth: store.depth[n], parentName: store.nameBytes(store.parent[Int(store.parent[n])]), isHome: i == store.homeIndex)
+            let isSystemApps = store.depth[n] == 2 && store.nameBytes(i).elementsEqual("Applications".utf8) && store.nameBytes(store.parent[n]).elementsEqual("System".utf8)
+            return Classifier.inheritedForChildren(dirFlags: store.flags[n], dirName: store.nameBytes(i), dirDepth: store.depth[n], parentName: store.nameBytes(store.parent[Int(store.parent[n])]), isHome: i == store.homeIndex, isSystemApplications: isSystemApps)
         }
         func update(_ i: UInt32, name: UnsafeBufferPointer<UInt8>, attrs: EntryAttrs) -> UInt32 {
             let wasDir = store.flags[Int(i)] & SiftFlag.dir != 0
@@ -376,8 +377,10 @@ public final class IndexUpdater {
         rootName.withUnsafeBufferPointer { tree.append(parent: 0, name: $0, attrs: rootAttrs) }
         let scratchSize = 256 * 1024
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: scratchSize, alignment: 8)
-        let entries = UnsafeMutablePointer<oilfind_dirent>.allocate(capacity: scratchSize / 32)
+        let entriesCap = scratchSize / 24
+        let entries = UnsafeMutablePointer<oilfind_dirent>.allocate(capacity: entriesCap)
         defer { scratch.deallocate(); entries.deallocate() }
+        var rawPath = path
         func descend(_ parent: Int, handle: DirectoryDescriptor) {
             defer { release(handle) }
             if isCancelled { return }
@@ -391,10 +394,17 @@ public final class IndexUpdater {
             }
             let filterFiles = path.withUnsafeBufferPointer { config.filtersFiles(inDirectory: $0) }
             let first = tree.count
+            var rawChildNames: [Int: [UInt8]] = [:]
             while true {
                 if isCancelled { return }
-                let n = handle.use { sift_read_dir($0, scratch, scratchSize, entries, Int32(scratchSize/32)) }
-                if n <= 0 { if n < 0 && (errno == EPERM || errno == EACCES) { path.withUnsafeBufferPointer { coverage.record(.noAccess, path: $0) } }; break }
+                let n = handle.use { sift_read_dir($0, scratch, scratchSize, entries, Int32(entriesCap)) }
+                if n <= 0 {
+                    if n < 0 {
+                        if errno == EAGAIN { continue }
+                        if errno == EPERM || errno == EACCES { path.withUnsafeBufferPointer { coverage.record(.noAccess, path: $0) } }
+                    }
+                    break
+                }
                 for j in 0..<Int(n) {
                     let e = entries[j]
                     if e.name_len == 0 { continue }
@@ -408,7 +418,7 @@ public final class IndexUpdater {
                     if !devices.contains(e.dev) { continue }
                     let raw = UnsafeBufferPointer(start: UnsafeRawPointer(e.name).assumingMemoryBound(to: UInt8.self), count: Int(e.name_len))
                     if raw.elementsEqual([46]) || raw.elementsEqual([46,46]) { continue }
-                    func append(_ name: UnsafeBufferPointer<UInt8>) {
+                    func append(_ name: UnsafeBufferPointer<UInt8>, preserveRaw: Bool) {
                         if e.type != 1 && config.hasExcludedExtensions && config.excludesFile(name: name) {
                             path.withUnsafeBufferPointer { coverage.record(.fileType, parent: $0, name: name) }
                             return
@@ -420,23 +430,30 @@ public final class IndexUpdater {
                             path.withUnsafeBufferPointer { if let reason = config.exclusionReason(path: $0, isDirectory: e.type == 1) { coverage.record(reason, path: $0) } }
                             return
                         }
+                        let index = tree.count
                         tree.append(parent: parent, name: name, attrs: EntryAttrs(type: e.type, bsdFlags: e.bsd_flags, size: e.size, mtime: e.mtime), fileid: e.fileid, dev: e.dev)
+                        if preserveRaw && e.type == 1 { rawChildNames[index] = Array(raw) }
                     }
-                    if raw.contains(where: { $0 >= 128 }) { Array(String(decoding: raw, as: UTF8.self).precomposedStringWithCanonicalMapping.utf8).withUnsafeBufferPointer(append) }
-                    else { append(raw) }
+                    if raw.contains(where: { $0 >= 128 }) {
+                        let normalized = Array(String(decoding: raw, as: UTF8.self).precomposedStringWithCanonicalMapping.utf8)
+                        normalized.withUnsafeBufferPointer { append($0, preserveRaw: !normalized.elementsEqual(raw)) }
+                    } else { append(raw, preserveRaw: false) }
                 }
             }
             let end = tree.count
             for child in first..<end where tree.type[child] == 1 {
                 if isCancelled { return }
-                let length = path.count
+                let length = path.count, rawLength = rawPath.count
                 if path.last != 47 { path.append(47) }
                 path.append(contentsOf: tree.name(child))
+                if rawPath.last != 47 { rawPath.append(47) }
+                if let rawName = rawChildNames[child] { rawPath.append(contentsOf: rawName) }
+                else { rawPath.append(contentsOf: tree.name(child)) }
                 if let hook = onSubtreeDirectoryOpen { path.withUnsafeBufferPointer(hook) }
                 if isCancelled { return }
-                let childFD = withUnsafeTemporaryAllocation(of: CChar.self, capacity: path.count + 1) { cpath in
-                    for i in path.indices { cpath[i] = CChar(bitPattern: path[i]) }
-                    cpath[path.count] = 0
+                let childFD = withUnsafeTemporaryAllocation(of: CChar.self, capacity: rawPath.count + 1) { cpath in
+                    for i in rawPath.indices { cpath[i] = CChar(bitPattern: rawPath[i]) }
+                    cpath[rawPath.count] = 0
                     return open(cpath.baseAddress!, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 }
                 if childFD >= 0 {
@@ -447,6 +464,7 @@ public final class IndexUpdater {
                     } else { release(childHandle) }
                 } else if errno == EPERM || errno == EACCES { path.withUnsafeBufferPointer { coverage.record(.noAccess, path: $0) } }
                 path.removeLast(path.count-length)
+                rawPath.removeLast(rawPath.count-rawLength)
             }
         }
         descend(0, handle: rootHandle); return isCancelled ? nil : tree

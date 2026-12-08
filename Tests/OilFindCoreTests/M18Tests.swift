@@ -43,7 +43,9 @@ final class M18Tests: XCTestCase {
         defer { isolated.removePersistentDomain(forName: suite) }
         let preferences = UpdatePreferences(defaults: isolated), update = try manifest()
         let system = OperatingSystemVersion(majorVersion: 14, minorVersion: 1, patchVersion: 0)
-        XCTAssertTrue(preferences.automatic)
+        XCTAssertFalse(preferences.automatic)
+        preferences.automatic = true
+        XCTAssertTrue(UpdatePreferences(defaults: isolated).automatic)
         preferences.automatic = false
         XCTAssertFalse(UpdatePreferences(defaults: isolated).automatic)
         preferences.skip(update)

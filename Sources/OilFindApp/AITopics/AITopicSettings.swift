@@ -11,7 +11,11 @@ struct AITopicSettings: View {
             }
             providerRow("topicsClaudeProvider", provider: .claude)
             providerRow("topicsCodexProvider", provider: .codex)
+            providerRow("topicsAntigravityProvider", provider: .antigravity)
+            providerRow("topicsHarnessProvider", provider: .harness)
             providerRow("topicsWorkBuddyProvider", provider: .workbuddy)
+            Toggle(text("topicsIncludeArchived"), isOn: Binding(get: { manager.includeArchived }, set: manager.setIncludeArchived))
+                .padding(.vertical, 5)
             if manager.indexing {
                 Text(text("topicsBuildingShort")).font(.footnote).foregroundStyle(.secondary)
             } else if manager.failed {

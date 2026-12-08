@@ -19,6 +19,19 @@
 
 Oil Find is a file search tool for macOS that works like Everything on Windows: it keeps its own in-memory index of every file name on your disk instead of relying on Spotlight. Press ⇧⌘F, a search field appears in the middle of the screen, and results update with every keystroke. When files are created, renamed or deleted, the index follows along in real time.
 
+> **About this Fork (`custom/optimize` branch)**
+> Forked from [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang** under the original **MIT License** (see [`LICENSE`](./LICENSE)). Built on top of the open-source free edition, this branch adds the following performance optimizations and workflow enhancements:
+>
+> - **Core Search & Hash Engine Optimization**: 64-byte unrolled ARM64 NEON substring search with single-op ASCII folding, exponential/binary `nameOff[]` lookup, fused single-pass C scan/filter/score routines (`sift_scan_score_name`, `sift_filter_score_entries`, `sift_mark_descendant_dirs`, `sift_recent_chunk`), O(N) bucket sort & histogram Top-5000 cutoff for relevance sorting, reusable `ScratchPool`, parallel `recent()`, SIMD-driven anchored regex prefixes, 8-byte SWAR + SplitMix64 + 16-slot prefetched hash builds, and raw-pointer run-copying merge in `MultiSearcher`. Measured on Apple M4 (~47 B/entry unchanged): `buildHash` **7.2× faster**, single-volume high-frequency `a` **10.2× faster** (13.4 ms → 1.3 ms), anchored regex **14.2× faster**, 2.34M-entry multi-volume `a` **10.7× faster**, `kind:image` **8.8× faster**.
+> - **Built-in Right-Hand Preview Pane (`⌘P`)**: Live previews for images, PDFs, syntax-highlighted code/Markdown/configs, folders, archive listings, Quick Look thumbnails, and AI topic transcripts.
+> - **Frecency Boost Ranking**: Boosts frequently and recently opened files with time decay, eliminating main-thread O(N²) stalls when mixing large result sets with AI topics.
+> - **Developer Actions & Saved Searches**: `⌘T` open folder in Terminal (Ghostty / Warp / iTerm2 / Terminal), `⌘E` open in Editor (Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode), `⌘D` bookmark queries, plus enhanced Space/multi-select Quick Look preview.
+> - **Expanded Index Scope & Unicode Matching**: One-click "Everything Full-Disk Mode" plus toggles for `/System/Library/CoreServices/Applications`, Trash/Caches, and mounted `.dmg` images; improved non-ASCII Unicode case folding, symlink `.app` classification, and live Full Disk Access permission sync.
+> - **Expanded Local AI Topic Search**: Adds **Antigravity** and **DeepSeek Harness** local conversation importers alongside Claude Code, Codex, and WorkBuddy, plus archived topic search, Pinyin title matching, `dm:` date filtering, transcript previews, faster `grams` encoding, and cached ISO-8601 parsing.
+> - **Self-Maintained Build Hygiene**: Disables upstream auto-update checks to prevent overwriting local builds; `scripts/install.sh` automatically cleans `build/` and refreshes LaunchServices registrations after installing to `/Applications/Oil Find.app`.
+>
+> Build and install from source (macOS 14+ / Apple Silicon with Command Line Tools): run `scripts/install.sh`.
+
 File-name search, connected external drives, and local Claude Code, Codex, and WorkBuddy topic search are free and open source. All searches files and topics together; AI Topics shows conversations only. Searching inside images and documents, and unplugged drives, is part of the paid [Pro](#oil-find-pro) add-on.
 
 ## Why it's fast

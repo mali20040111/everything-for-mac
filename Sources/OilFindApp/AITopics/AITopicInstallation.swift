@@ -4,7 +4,9 @@ import AppKit
 enum AITopicInstallation {
     static let bundleIdentifiers: [AITopicProvider: String] = [
         .claude: "com.anthropic.claudefordesktop", .codex: "com.openai.codex",
-        .workbuddy: "com.tencent.workbuddy.mac"
+        .workbuddy: "com.tencent.workbuddy.mac",
+        .antigravity: "com.google.antigravity",
+        .harness: "com.deepseek.dsh"
     ]
 
     static func installed(home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -20,11 +22,12 @@ enum AITopicInstallation {
                   !url.resolvingSymlinksInPath().pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else { return false }
             return Bundle(url: url)?.bundleIdentifier == id
         })
-        // Claude Code and Codex may be installed as CLIs without their desktop applications.
-        guard !result.contains(.claude) || !result.contains(.codex) else { return result }
+        // Claude Code, Codex, and DeepSeek Harness may be installed as CLIs without their desktop applications.
+        guard !result.contains(.claude) || !result.contains(.codex) || !result.contains(.harness) else { return result }
         var directories = (environment["PATH"] ?? "").split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
         directories += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-        directories += [".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin", ".npm/bin", "bin"].map { home.appendingPathComponent($0).path }
+        directories += [".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin", ".npm/bin", "bin",
+                        ".local/share/mise/shims", ".asdf/shims", "Library/pnpm", ".cargo/bin"].map { home.appendingPathComponent($0).path }
         // GUI applications often inherit a PATH that omits Node version-manager installations.
         for (directory, suffix) in [(".nvm/versions/node", "bin"), (".local/share/fnm/node-versions", "installation/bin")] {
             let root = home.appendingPathComponent(directory)
@@ -32,7 +35,7 @@ enum AITopicInstallation {
                 directories += versions.map { $0.appendingPathComponent(suffix).path }
             }
         }
-        for (provider, command) in [(AITopicProvider.claude, "claude"), (.codex, "codex")] where !result.contains(provider) {
+        for (provider, command) in [(AITopicProvider.claude, "claude"), (.codex, "codex"), (.harness, "dsh")] where !result.contains(provider) {
             if Set(directories).contains(where: { directory in
                 let url = URL(fileURLWithPath: directory).appendingPathComponent(command).resolvingSymlinksInPath()
                 return executable(url)

@@ -103,6 +103,21 @@ extension IndexStore {
         bytes.withUnsafeBufferPointer { if !$0.isEmpty { altNames.advanced(by: altLen).update(from: $0.baseAddress!, count: $0.count) } }
         altCount += 1; altLen += bytes.count; altOff[altCount] = UInt32(altLen)
     }
+    internal static func unicodeLowerAltKey(for name: UnsafeBufferPointer<UInt8>, into buffer: inout [UInt8]) -> Bool {
+        buffer.removeAll(keepingCapacity: true)
+        buffer.append(contentsOf: String(decoding: name, as: UTF8.self).lowercased().utf8)
+        if buffer.count != name.count { return true }
+        for k in name.indices {
+            let byte = name[k]
+            if buffer[k] != (byte >= 65 && byte <= 90 ? byte | 32 : byte) { return true }
+        }
+        return false
+    }
+    private func inheritedFlags(forParent p: UInt32) -> UInt8 {
+        let pi = Int(p)
+        let isSystemApps = depth[pi] == 2 && nameBytes(p).elementsEqual("Applications".utf8) && nameBytes(parent[pi]).elementsEqual("System".utf8)
+        return Classifier.inheritedForChildren(dirFlags: flags[pi], dirName: nameBytes(p), dirDepth: depth[pi], parentName: nameBytes(parent[Int(parent[pi])]), isHome: p == homeIndex, isSystemApplications: isSystemApps)
+    }
     @discardableResult public func insert(parent p: UInt32, name: UnsafeBufferPointer<UInt8>, attrs: EntryAttrs) -> UInt32 {
         precondition(Int(p) < count && isLive(p) && flags[Int(p)] & SiftFlag.dir != 0)
         if table == nil { buildHash() }
@@ -112,7 +127,7 @@ extension IndexStore {
             grow(&names, to: namesCapacity)
         }
         let i = UInt32(count), n = count, pi = Int(p)
-        let inherited = Classifier.inheritedForChildren(dirFlags: flags[pi], dirName: nameBytes(p), dirDepth: depth[pi], parentName: nameBytes(parent[Int(parent[pi])]), isHome: p == homeIndex)
+        let inherited = inheritedFlags(forParent: p)
         parent[n] = p; depth[n] = UInt8(min(Int(depth[pi]) + 1, 255))
         flags[n] = Classifier.flags(name: name, type: attrs.type, bsdFlags: attrs.bsdFlags, inherited: inherited)
         kind[n] = Classifier.kind(name: name, flags: flags[n])
@@ -123,13 +138,8 @@ extension IndexStore {
         if name.contains(where: { $0 >= 128 }) {
             if Pinyin.shared.keys(for: name, full: &fullKey, initials: &initialKey) {
                 appendAlt(fullKey, owner: i); appendAlt(initialKey, owner: i)
-            } else {
-                fullKey.removeAll(keepingCapacity: true)
-                fullKey.append(contentsOf: String(decoding: name, as: UTF8.self).lowercased().utf8)
-                var differs = fullKey.count != name.count
-                if !differs { for j in name.indices { if fullKey[j] != (name[j] >= 65 && name[j] <= 90 ? name[j] | 32 : name[j]) { differs = true; break } } }
-                if differs { appendAlt(fullKey, owner: i) }
             }
+            if Self.unicodeLowerAltKey(for: name, into: &fullKey) { appendAlt(fullKey, owner: i) }
         }
         if (tableUsed + 1) * 100 > tableCapacity * 85 { buildHash() }
         else {
@@ -155,8 +165,7 @@ extension IndexStore {
             names.advanced(by: Int(nameOff[n])).update(from: name.baseAddress!, count: name.count)
         }
         sizeC[n] = attrs.type == 1 ? 0 : Self.encodeSize(attrs.size); mtime[n] = UInt32(clamping: attrs.mtime)
-        let p = Int(parent[n])
-        let inherited = Classifier.inheritedForChildren(dirFlags: flags[p], dirName: nameBytes(parent[n]), dirDepth: depth[p], parentName: nameBytes(parent[Int(parent[p])]), isHome: UInt32(p) == homeIndex)
+        let inherited = inheritedFlags(forParent: parent[n])
         flags[n] = Classifier.flags(name: name, type: attrs.type, bsdFlags: attrs.bsdFlags, inherited: inherited)
         kind[n] = Classifier.kind(name: name, flags: flags[n])
         return i

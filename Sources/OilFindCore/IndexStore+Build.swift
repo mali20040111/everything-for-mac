@@ -52,17 +52,11 @@ extension IndexStore {
                         if Pinyin.shared.keys(for: name, full: &full, initials: &initials) {
                             output.append(owner: buffer.ids[j], key: full)
                             output.append(owner: buffer.ids[j], key: initials)
-                        } else {
-                            full.removeAll(keepingCapacity: true)
-                            full.append(contentsOf: String(decoding: name, as: UTF8.self).lowercased().utf8)
-                            var differs = full.count != name.count
-                            if !differs {
-                                for k in name.indices {
-                                    let byte = name[k]
-                                    if full[k] != (byte >= 65 && byte <= 90 ? byte | 32 : byte) { differs = true; break }
-                                }
-                            }
-                            if differs { output.append(owner: buffer.ids[j], key: full) }
+                        }
+                        // Also retain a Unicode-lowercased key when non-ASCII case folding changes the name
+                        // (including mixed Han + non-ASCII uppercase filenames such as "Café报告.pdf").
+                        if IndexStore.unicodeLowerAltKey(for: name, into: &full) {
+                            output.append(owner: buffer.ids[j], key: full)
                         }
                     }
                 }

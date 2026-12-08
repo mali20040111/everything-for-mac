@@ -27,6 +27,13 @@ if defaults read com.oiloil.sift >/dev/null 2>&1; then
     defaults delete com.oiloil.sift
 fi
 ditto "$PROJECT_DIR/build/Oil Find.app" "/Applications/Oil Find.app"
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREG" ]]; then
+    "$LSREG" -u "$PROJECT_DIR/build/Oil Find.app" 2>/dev/null || true
+    "$LSREG" -u "$PROJECT_DIR/build/debug/Oil Find.app" 2>/dev/null || true
+    "$LSREG" -f "/Applications/Oil Find.app" 2>/dev/null || true
+fi
+rm -rf "$PROJECT_DIR/build"
 for ((attempt = 1; attempt <= 5; attempt++)); do
     if open "/Applications/Oil Find.app"; then exit 0; fi
     if ((attempt < 5)); then sleep 1; fi

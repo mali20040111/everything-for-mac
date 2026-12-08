@@ -16,6 +16,8 @@ public enum SettingsPreferences {
             "hotKeyCode": Int(Shortcut.defaultKeyCode), "hotKeyModifiers": Int(Shortcut.defaultModifiers),
             "showMenuBarItem": true, "previewWithSpace": true, "excludedExtensions": [String](), "pinyinEnabled": true, "userExcludedPaths": [String](), "skippedFullDiskAccess": false, "didFinishOnboarding": false,
             "indexDependencyDirs": false, "indexPackageContents": false, "indexUserLibrary": false, "indexSystemDirs": false,
+            "includeCoreServicesApps": false, "includeTrashAndCaches": false, "indexDiskImages": false,
+            "showPreviewPane": true, "aiTopicsIncludeArchived": false,
             "sortKey": "relevance", "sortAscending": false
         ])
     }
@@ -30,11 +32,13 @@ public enum SettingsPreferences {
         return SearchOptions(sort: key, ascending: defaults.bool(forKey: "sortAscending"), pinyin: defaults.bool(forKey: "pinyinEnabled"))
     }
     public static func indexConfig(limited: Bool, in defaults: UserDefaults = .standard) -> IndexConfig {
-        var config = IndexConfig.standard(limited: limited)
+        let includeTrashAndCaches = defaults.bool(forKey: "includeTrashAndCaches")
+        var config = IndexConfig.standard(limited: limited, includeTrashAndCaches: includeTrashAndCaches)
         config.indexDependencyDirs = defaults.bool(forKey: "indexDependencyDirs")
         config.indexPackageContents = defaults.bool(forKey: "indexPackageContents")
         config.indexUserLibrary = defaults.bool(forKey: "indexUserLibrary")
         config.indexSystemDirs = defaults.bool(forKey: "indexSystemDirs")
+        config.includeCoreServicesApps = defaults.bool(forKey: "includeCoreServicesApps")
         config.excludedExtensions = Set(defaults.stringArray(forKey: "excludedExtensions") ?? [])
         config.userExcludedPaths = ExcludedFolders.adding(defaults.stringArray(forKey: "userExcludedPaths") ?? [], to: [])
         return config

@@ -22,11 +22,15 @@ public struct IndexConfig {
     public var indexPackageContents: Bool
     public var indexUserLibrary: Bool
     public var indexSystemDirs: Bool
+    public var includeCoreServicesApps: Bool
+    public var includeTrashAndCaches: Bool
     static let dependencyNames = Set("node_modules site-packages .venv venv Pods DerivedData .git .svn .hg bower_components __pycache__ .gradle .cargo .rustup .npm .pnpm-store .yarn .cache .next .nuxt .build .swiftpm .tox .mypy_cache .pytest_cache .terraform".split(separator: " ").map(String.init))
     private static let dependencyBytes = dependencyNames.map { Array($0.utf8) }
     private let userLibraryBytes = Array((NSHomeDirectory() + "/Library").utf8)
     private static let systemBytes = Array("/System".utf8)
     private static let applicationsBytes = Array("/System/Applications".utf8)
+    private static let coreServicesAppsBytes = Array("/System/Library/CoreServices/Applications".utf8)
+    private static let coreServicesAncestors = ["/System/Library", "/System/Library/CoreServices"].map { Array($0.utf8) }
     private static let systemRoots = ["/Library", "/usr", "/bin", "/sbin", "/private", "/opt"].map { Array($0.utf8) }
     var effectiveExcludedNames: Set<String> { indexDependencyDirs ? excludedNames : excludedNames.union(Self.dependencyNames) }
     private var rootPathBytes: [UInt8] = [47]
@@ -47,7 +51,7 @@ public struct IndexConfig {
         }
         return "/" + components.joined(separator: "/")
     }
-    public init(rootPath: String = "/", excludedPaths: [String] = [], excludedNames: Set<String> = [], limitedMode: Bool = false, userExcludedPaths: [String] = [], indexDependencyDirs: Bool = false, indexPackageContents: Bool = false, indexUserLibrary: Bool = false, indexSystemDirs: Bool = false, excludedExtensions: Set<String> = []) {
+    public init(rootPath: String = "/", excludedPaths: [String] = [], excludedNames: Set<String> = [], limitedMode: Bool = false, userExcludedPaths: [String] = [], indexDependencyDirs: Bool = false, indexPackageContents: Bool = false, indexUserLibrary: Bool = false, indexSystemDirs: Bool = false, includeCoreServicesApps: Bool = false, includeTrashAndCaches: Bool = false, excludedExtensions: Set<String> = []) {
         self.rootPath = Self.normalizeRootPath(rootPath)
         self.excludedExtensions = Set(Self.normalizeExtensions(excludedExtensions.sorted().joined(separator: " ")))
         self.excludedPaths = excludedPaths
@@ -56,15 +60,19 @@ public struct IndexConfig {
         self.userExcludedPaths = userExcludedPaths
         self.indexDependencyDirs = indexDependencyDirs; self.indexPackageContents = indexPackageContents
         self.indexUserLibrary = indexUserLibrary; self.indexSystemDirs = indexSystemDirs
+        self.includeCoreServicesApps = includeCoreServicesApps; self.includeTrashAndCaches = includeTrashAndCaches
         self.excludedNameBytes = excludedNames.map { Array($0.utf8) }
         rebuildExcludedBytes()
         rebuildExtensionKeys()
     }
-    public static func standard(limited: Bool = false) -> IndexConfig {
+    public static func standard(limited: Bool = false, includeTrashAndCaches: Bool = false) -> IndexConfig {
         let home = NSHomeDirectory()
-        var paths = ["/System/Volumes", "/Volumes", "/dev", "/cores", "/.vol", "/private/var/folders", "/private/var/db", "/private/var/vm", "/private/var/run", "/Library/Caches", "\(home)/Library/Caches", "\(home)/.Trash"]
+        var paths = ["/System/Volumes", "/Volumes", "/dev", "/cores", "/.vol", "/private/var/folders", "/private/var/db", "/private/var/vm", "/private/var/run"]
+        if !includeTrashAndCaches {
+            paths += ["/Library/Caches", "\(home)/Library/Caches", "\(home)/.Trash"]
+        }
         if limited { paths += ["Library/Containers", "Library/Group Containers", "Library/Daemon Containers", "Library/Mobile Documents", "Library/CloudStorage"].map { "\(home)/\($0)" } }
-        return IndexConfig(excludedPaths: paths, excludedNames: Set(".Spotlight-V100 .fseventsd .DocumentRevisions-V100 .TemporaryItems .Trashes .MobileBackups".split(separator: " ").map(String.init)), limitedMode: limited)
+        return IndexConfig(excludedPaths: paths, excludedNames: Set(".Spotlight-V100 .fseventsd .DocumentRevisions-V100 .TemporaryItems .Trashes .MobileBackups".split(separator: " ").map(String.init)), limitedMode: limited, includeTrashAndCaches: includeTrashAndCaches)
     }
     private var rootAffectsExclusions: Bool {
         guard rootPathBytes.count > 1 else { return false }
@@ -92,8 +100,10 @@ public struct IndexConfig {
     private func fingerprint(rootRelativeVersioned: Bool) -> UInt64 {
         var h: UInt64 = 0xcbf29ce484222325
         var parts = [rootPath, limitedMode ? "1" : "0", indexDependencyDirs ? "1" : "0", indexPackageContents ? "1" : "0", indexUserLibrary ? "1" : "0", indexSystemDirs ? "1" : "0"] + excludedPaths.sorted() + ["|"] + excludedNames.sorted() + ["|"] + userExcludedPaths.sorted()
-        // Keep existing catalogs valid when no file types are excluded.
+        // Keep existing catalogs valid when no file types or new optional scopes are enabled.
         parts += (excludedExtensions.isEmpty ? [] : ["extensions"] + excludedExtensions.sorted())
+        if includeCoreServicesApps { parts.append("core-services-apps") }
+        if includeTrashAndCaches { parts.append("trash-caches") }
         if rootRelativeVersioned { parts.append("root-relative-v1") }
         for part in parts { for b in part.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }; h = (h ^ 0xff) &* 0x100000001b3 }
         return h
@@ -117,7 +127,7 @@ public struct IndexConfig {
         return relative.fingerprint(rootRelativeVersioned: versioned)
     }
     internal func filtersFiles(inDirectory path: UnsafeBufferPointer<UInt8>) -> Bool {
-        (!indexSystemDirs && path.elementsEqual(Self.systemBytes))
+        (!indexSystemDirs && (path.elementsEqual(Self.systemBytes) || (includeCoreServicesApps && Self.coreServicesAncestors.contains(where: { path.elementsEqual($0) }))))
             || (!indexUserLibrary && excludesUserLibrary && path.elementsEqual(userLibraryBytes))
     }
     public func isExcluded(path: UnsafeBufferPointer<UInt8>, isDirectory: Bool = true) -> Bool {
@@ -130,7 +140,13 @@ public struct IndexConfig {
         }
         if !indexSystemDirs {
             for root in activeSystemRoots where starts(path, with: root) { return .system }
-            if starts(path, with: Self.systemBytes), path.count > 8, !starts(path, with: Self.applicationsBytes) { return .system }
+            if starts(path, with: Self.systemBytes), path.count > 8, !starts(path, with: Self.applicationsBytes) {
+                let allowedCoreServices = includeCoreServicesApps && (
+                    starts(path, with: Self.coreServicesAppsBytes)
+                    || (isDirectory && Self.coreServicesAncestors.contains(where: { path.elementsEqual($0) }))
+                )
+                if !allowedCoreServices { return .system }
+            }
         }
         if !indexUserLibrary && excludesUserLibrary && starts(path, with: userLibraryBytes) && path.count > userLibraryBytes.count {
             let start = userLibraryBytes.count + 1

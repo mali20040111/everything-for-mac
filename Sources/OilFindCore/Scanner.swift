@@ -25,12 +25,12 @@ public struct ScanOutput {
     public var coverage = CoverageStats()
 }
 private struct DirTask {
-    var path: [UInt8], name: [UInt8], parentName: [UInt8], grandparentName: [UInt8]
+    var path: [UInt8], rawPath: [UInt8]? = nil, name: [UInt8], parentName: [UInt8], grandparentName: [UInt8]
     var fileid: UInt64, dev: Int32
     var id: UInt32, depth: UInt8, inherited: UInt8
 }
 private struct Candidate {
-    var path: [UInt8]?, namePtr: UnsafePointer<UInt8>, nameLen: Int, normalized: [UInt8]?
+    var path: [UInt8]?, rawPath: [UInt8]? = nil, namePtr: UnsafePointer<UInt8>, nameLen: Int, normalized: [UInt8]?
     var fileid: UInt64, dev: Int32
     var type: UInt32, bsdFlags: UInt32, size: UInt64, mtime: Int64, parent: UInt32, depth: UInt8, inherited: UInt8
     func withName<T>(_ body: (UnsafeBufferPointer<UInt8>) -> T) -> T {
@@ -158,7 +158,9 @@ public final class Scanner {
             var local = ScanBuffer()
             let scratchSize = 256 * 1024
             let scratch = UnsafeMutableRawPointer.allocate(byteCount: scratchSize, alignment: 8)
-            let entries = UnsafeMutablePointer<oilfind_dirent>.allocate(capacity: scratchSize / 32)
+            // Every getattrlistbulk record is at least 24 bytes (length + attribute_set_t).
+            let entriesCap = scratchSize / 24
+            let entries = UnsafeMutablePointer<oilfind_dirent>.allocate(capacity: entriesCap)
             defer { scratch.deallocate(); entries.deallocate(); bufferSlots[worker] = local }
             while true {
                 condition.lock()
@@ -175,7 +177,8 @@ public final class Scanner {
                     }
                     condition.lock(); let shouldStop = cancelled; condition.unlock()
                     if shouldStop { condition.lock(); active -= 1; condition.broadcast(); condition.unlock(); continue }
-                    let fd = task.path.withUnsafeBufferPointer {
+                    // Open using raw on-disk bytes when a directory component needed NFC normalization.
+                    let fd = (task.rawPath ?? task.path).withUnsafeBufferPointer {
                         open(UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: CChar.self), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                     }
                     if fd >= 0 {
@@ -185,14 +188,21 @@ public final class Scanner {
                         guard handle.use({ fstat($0, &opened) }) == 0, opened.st_mode & S_IFMT == S_IFDIR, UInt64(opened.st_ino) == task.fileid, Int32(opened.st_dev) == task.dev, allowedDevices.contains(Int32(opened.st_dev)) else { condition.lock(); active -= 1; condition.broadcast(); condition.unlock(); continue }
                         let filterFiles = task.path.withUnsafeBufferPointer { config.filtersFiles(inDirectory: UnsafeBufferPointer(start: $0.baseAddress, count: $0.count - 1)) }
                         let isHome = task.path.dropLast().elementsEqual(homeBytes)
-                        let inherited = task.name.withUnsafeBufferPointer { n in task.grandparentName.withUnsafeBufferPointer { p in Classifier.inheritedForChildren(dirFlags: task.id == 0 ? SiftFlag.dir : task.inherited, dirName: n, dirDepth: task.depth, parentName: p, isHome: isHome) } }
+                        let isSystemApps = task.depth == 2 && task.name.elementsEqual("Applications".utf8) && task.parentName.elementsEqual("System".utf8)
+                        let inherited = task.name.withUnsafeBufferPointer { n in task.grandparentName.withUnsafeBufferPointer { p in Classifier.inheritedForChildren(dirFlags: task.id == 0 ? SiftFlag.dir : task.inherited, dirName: n, dirDepth: task.depth, parentName: p, isHome: isHome, isSystemApplications: isSystemApps) } }
                         while true {
                             condition.lock(); let beforeRead = cancelled; condition.unlock()
                             if beforeRead { break }
-                            let n = handle.use { sift_read_dir($0, scratch, scratchSize, entries, Int32(scratchSize / 32)) }
+                            let n = handle.use { sift_read_dir($0, scratch, scratchSize, entries, Int32(entriesCap)) }
                             condition.lock(); let stop = cancelled; condition.unlock()
                             if stop { break }
-                            if n <= 0 { if n < 0 && (errno == EPERM || errno == EACCES) { task.path.dropLast().withContiguousStorageIfAvailable { record(.noAccess, $0) } }; break }
+                            if n <= 0 {
+                                if n < 0 {
+                                    if errno == EAGAIN { continue }
+                                    if errno == EPERM || errno == EACCES { task.path.dropLast().withContiguousStorageIfAvailable { record(.noAccess, $0) } }
+                                }
+                                break
+                            }
                             var batch: [Candidate] = []
                             batch.reserveCapacity(Int(n))
                             for i in 0..<Int(n) {
@@ -240,6 +250,7 @@ public final class Scanner {
                                     if isExcluded { continue }
                                 }
                                 var childPath: [UInt8]? = nil
+                                var childRawPath: [UInt8]? = nil
                                 if isDir {
                                     if !allowedDevices.contains(e.dev) { continue }
                                     var path = Array(task.path.dropLast())
@@ -248,8 +259,15 @@ public final class Scanner {
                                     if excluded(path) { continue }
                                     path.append(0)
                                     childPath = path
+                                    if task.rawPath != nil || (normalized != nil && !normalized!.elementsEqual(raw)) {
+                                        var rawDir = Array((task.rawPath ?? task.path).dropLast())
+                                        if rawDir.last != 47 { rawDir.append(47) }
+                                        rawDir.append(contentsOf: raw)
+                                        rawDir.append(0)
+                                        childRawPath = rawDir
+                                    }
                                 }
-                                batch.append(Candidate(path: childPath, namePtr: raw.baseAddress!, nameLen: raw.count, normalized: normalized, fileid: e.fileid, dev: e.dev, type: e.type, bsdFlags: e.bsd_flags, size: e.size, mtime: e.mtime, parent: task.id, depth: UInt8(min(Int(task.depth) + 1, 255)), inherited: inherited))
+                                batch.append(Candidate(path: childPath, rawPath: childRawPath, namePtr: raw.baseAddress!, nameLen: raw.count, normalized: normalized, fileid: e.fileid, dev: e.dev, type: e.type, bsdFlags: e.bsd_flags, size: e.size, mtime: e.mtime, parent: task.id, depth: UInt8(min(Int(task.depth) + 1, 255)), inherited: inherited))
                             }
                             condition.lock(); let base = nextId; nextId &+= UInt32(batch.count); condition.unlock()
                             for (offset, item) in batch.enumerated() {
@@ -262,7 +280,7 @@ public final class Scanner {
                                     if path.dropLast().elementsEqual(homeBytes) { condition.lock(); home = id; condition.unlock() }
                                     if item.bsdFlags & UInt32(SF_DATALESS) != 0 { path.dropLast().withContiguousStorageIfAvailable { record(.cloud, $0) } }
                                     else if !config.indexPackageContents && f & SiftFlag.package != 0 { path.dropLast().withContiguousStorageIfAvailable { record(.packages, $0) } }
-                                    else { children.append(DirTask(path: path, name: item.withName(Array.init), parentName: task.name, grandparentName: task.parentName, fileid: item.fileid, dev: item.dev, id: id, depth: item.depth, inherited: f)) }
+                                    else { children.append(DirTask(path: path, rawPath: item.rawPath, name: item.withName(Array.init), parentName: task.name, grandparentName: task.parentName, fileid: item.fileid, dev: item.dev, id: id, depth: item.depth, inherited: f)) }
                                 }
                             }
                         }

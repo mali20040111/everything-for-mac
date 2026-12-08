@@ -52,6 +52,7 @@ public protocol AdditionalSearchProvider: AnyObject {
     func prepareSearch(_ query: Query, isCancelled: @escaping () -> Bool) -> () throws -> [AdditionalSearchItem]
     func visibilityChanged(_ visible: Bool)
     func backgroundIndexingChanged(_ busy: Bool)
+    func loadPreview(for itemID: String, completion: @escaping (String, [String]) -> Void)
 }
 public extension AdditionalSearchProvider {
     var placeholder: String { title }
@@ -59,4 +60,5 @@ public extension AdditionalSearchProvider {
     var onStatusChange: (() -> Void)? { get { nil } set { } }
     func availableItems(from items: [AdditionalSearchItem]) -> [AdditionalSearchItem] { isEnabled ? items : [] }
     func backgroundIndexingChanged(_ busy: Bool) { }
+    func loadPreview(for itemID: String, completion: @escaping (String, [String]) -> Void) { completion("", []) }
 }

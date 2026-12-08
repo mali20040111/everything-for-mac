@@ -7,18 +7,24 @@ public struct AITopicLocations {
     public var claude: URL
     public var claudeDesktop: URL
     public var workbuddy: URL
-    public init(home: URL, codex: URL? = nil, claude: URL? = nil, workbuddy: URL? = nil) {
+    public var antigravity: URL
+    public var harness: URL
+    public init(home: URL, codex: URL? = nil, claude: URL? = nil, workbuddy: URL? = nil, antigravity: URL? = nil, harness: URL? = nil) {
         self.codex = codex ?? home.appendingPathComponent(".codex")
         self.claude = claude ?? home.appendingPathComponent(".claude")
         claudeDesktop = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
         self.workbuddy = workbuddy ?? home.appendingPathComponent(".workbuddy")
+        self.antigravity = antigravity ?? home.appendingPathComponent(".gemini/antigravity")
+        self.harness = harness ?? home.appendingPathComponent(".dsh")
     }
     public static var local: AITopicLocations {
         let environment = ProcessInfo.processInfo.environment
         return .init(home: FileManager.default.homeDirectoryForCurrentUser,
                      codex: environment["CODEX_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
                      claude: environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     workbuddy: environment["WORKBUDDY_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) })
+                     workbuddy: environment["WORKBUDDY_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
+                     antigravity: environment["ANTIGRAVITY_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
+                     harness: environment["DSH_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) })
     }
 }
 
@@ -40,6 +46,59 @@ struct AITopicCodexDiscoveryMetrics: Equatable {
 }
 
 enum AITopicTranscript {
+    private static let dateLock = NSLock()
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
+    }()
+
+    static func modified(_ url: URL) -> Double {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+    }
+    static func isDirectory(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+    static func fnv1aHex<S: Sequence>(_ data: S) -> String where S.Element == UInt8 {
+        var value: UInt64 = 14695981039346656037
+        for byte in data { value = (value ^ UInt64(byte)) &* 1099511628211 }
+        return String(value, radix: 16)
+    }
+    static func snippet(_ text: String, limit: Int, flatten: Bool = true) -> String {
+        let s = String(text.prefix(limit))
+        return flatten ? s.replacingOccurrences(of: "\n", with: " ") : s
+    }
+    static func parseTimestamp(_ value: Any?, allowNumericString: Bool = false) -> Double? {
+        if let number = value as? NSNumber { let v = number.doubleValue; return v > 100_000_000_000 ? v / 1000 : v }
+        guard let raw = value as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if allowNumericString, let n = Double(trimmed) { return n > 1e12 ? n / 1000 : n }
+        let normalized = trimmed.contains(" ") ? trimmed.replacingOccurrences(of: " ", with: "T") : trimmed
+        dateLock.lock(); defer { dateLock.unlock() }
+        return (isoFractional.date(from: normalized) ?? isoPlain.date(from: normalized))?.timeIntervalSince1970
+    }
+    static func upsertMerged(byID: [String: AITopic], logFiles: [String: URL], index: AITopicIndex, checkpoint: () throws -> Void) throws -> (topics: [AITopic], seenFiles: Set<String>) {
+        var topics: [AITopic] = [], seenFiles = Set<String>()
+        topics.reserveCapacity(byID.count)
+        try index.transaction {
+            for (id, var topic) in byID {
+                try checkpoint()
+                let cached = try index.topic(topic.key)
+                if let log = logFiles[id] {
+                    topic.transcript = log.path
+                    seenFiles.insert(log.path)
+                    topic.modified = max(topic.modified, modified(log))
+                }
+                if topic.title.isEmpty { topic.title = cached?.title ?? "" }
+                if topic.excerpt.isEmpty { topic.excerpt = cached?.excerpt ?? "" }
+                try index.upsert(topic)
+                topics.append(topic)
+            }
+        }
+        return (topics, seenFiles)
+    }
     static func text(_ value: Any?) -> String {
         if let text = value as? String { return text }
         guard let blocks = value as? [[String: Any]] else { return "" }
@@ -225,12 +284,21 @@ public final class AITopicIndexer {
             }
         }
         progress()
-        if providers.contains(.workbuddy) {
-            do { try WorkBuddyTopicImporter(index: index, root: locations.workbuddy, checkpoint: checkCancellation).refresh(metadataOnly: true, progress: progress) }
+        for provider in [AITopicProvider.workbuddy, .antigravity, .harness] where providers.contains(provider) {
+            do { try runExternalImporter(provider, metadataOnly: true, progress: progress) }
             catch is CancellationError { throw CancellationError() }
-            catch { completeProviders.remove(.workbuddy); metadataFailures[.workbuddy] = error }
+            catch { completeProviders.remove(provider); metadataFailures[provider] = error }
         }
         completed = true
+    }
+
+    private func runExternalImporter(_ provider: AITopicProvider, metadataOnly: Bool, progress: () -> Void) throws {
+        switch provider {
+        case .workbuddy: try WorkBuddyTopicImporter(index: index, root: locations.workbuddy, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        case .antigravity: try AntigravityTopicImporter(index: index, root: locations.antigravity, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        case .harness: try HarnessTopicImporter(index: index, root: locations.harness, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        default: break
+        }
     }
 
     @discardableResult
@@ -252,8 +320,8 @@ public final class AITopicIndexer {
             guard try claudeTranscripts(shouldYield: shouldYield, progress: progress) else { return false }
         case .codex:
             guard try codexTranscripts(shouldYield: shouldYield, progress: progress) else { return false }
-        case .workbuddy:
-            try WorkBuddyTopicImporter(index: index, root: locations.workbuddy, checkpoint: checkCancellation).refresh(progress: progress)
+        case .workbuddy, .antigravity, .harness:
+            try runExternalImporter(provider, metadataOnly: false, progress: progress)
             activeHistoryProviders.remove(provider)
         }
         if (provider == .claude || provider == .codex), completeProviders.contains(provider) {
@@ -576,12 +644,12 @@ public final class AITopicIndexer {
             }
         }
         guard let id = header.sessionID, !header.isSubagent, !plan.imported.contains(id) else { return }
-        if plan.hasMetadata && topics["codex:" + id] == nil { return }
+        let inMetadata = topics["codex:" + id] != nil
         let persisted = try index.topic("codex:" + id)
         var topic = topics["codex:" + id] ?? persisted ?? AITopic(id: id, provider: .codex, title: "", project: header.project, modified: Self.modified(url), transcript: url.path, archived: url.path.contains("/archived_sessions/"))
         topic.modified = max(topic.modified, Self.modified(url))
-        if !plan.hasMetadata {
-            topic.project = header.project
+        if !inMetadata {
+            if topic.project.isEmpty { topic.project = header.project }
             topic.archived = url.path.contains("/archived_sessions/")
         }
         topic.transcript = url.path
@@ -708,16 +776,7 @@ public final class AITopicIndexer {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         return (attributes?[.systemFileNumber] as? NSNumber)?.stringValue ?? "0"
     }
-    private static func modified(_ url: URL) -> Double { (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0 }
-    private static func hash(_ data: Data) -> String {
-        var value: UInt64 = 14695981039346656037
-        for byte in data { value = (value ^ UInt64(byte)) &* 1099511628211 }
-        return String(value, radix: 16)
-    }
-    private static func date(_ value: Any?) -> Double? {
-        if let number = value as? NSNumber { let value = number.doubleValue; return value > 100_000_000_000 ? value / 1000 : value }
-        guard let text = value as? String else { return nil }
-        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return (formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text))?.timeIntervalSince1970
-    }
+    private static func modified(_ url: URL) -> Double { AITopicTranscript.modified(url) }
+    private static func hash(_ data: Data) -> String { AITopicTranscript.fnv1aHex(data) }
+    private static func date(_ value: Any?) -> Double? { AITopicTranscript.parseTimestamp(value) }
 }

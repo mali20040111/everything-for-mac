@@ -206,14 +206,8 @@ final class WorkBuddyTopicImporter {
         }
     }
 
-    private static func hash(_ data: Data.SubSequence) -> String {
-        var value: UInt64 = 14695981039346656037
-        for byte in data { value = (value ^ UInt64(byte)) &* 1099511628211 }
-        return String(value, radix: 16)
-    }
-    private static func modified(_ url: URL) -> Double {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-    }
+    private static func hash(_ data: Data.SubSequence) -> String { AITopicTranscript.fnv1aHex(data) }
+    private static func modified(_ url: URL) -> Double { AITopicTranscript.modified(url) }
     private static func isRegularLog(_ url: URL) -> Bool {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
         return values.isRegularFile == true && values.isSymbolicLink != true

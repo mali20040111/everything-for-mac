@@ -38,11 +38,16 @@ public final class Pinyin {
             let width = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4
             guard i + width <= name.count else { break }
             let scalar: UInt32
-            if width == 3 { scalar = (UInt32(b & 15) << 12) | (UInt32(name[i+1] & 63) << 6) | UInt32(name[i+2] & 63) }
-            else { scalar = 0 }
+            if width == 2 { scalar = (UInt32(b & 31) << 6) | UInt32(name[i+1] & 63) }
+            else if width == 3 { scalar = (UInt32(b & 15) << 12) | (UInt32(name[i+1] & 63) << 6) | UInt32(name[i+2] & 63) }
+            else { scalar = (UInt32(b & 7) << 18) | (UInt32(name[i+1] & 63) << 12) | (UInt32(name[i+2] & 63) << 6) | UInt32(name[i+3] & 63) }
             if scalar >= 0x4e00 && scalar <= 0x9fff {
                 hasHan = true; let k = Int(scalar - 0x4e00), a = Int(offsets[k]), z = Int(offsets[k+1])
                 if a < z { full.append(contentsOf: bytes[a..<z]); initials.append(bytes[a]) }
+            } else if let unicodeScalar = UnicodeScalar(scalar), unicodeScalar.properties.isUppercase {
+                for byte in unicodeScalar.properties.lowercaseMapping.utf8 {
+                    full.append(byte); initials.append(byte)
+                }
             } else {
                 for j in i..<(i+width) { full.append(name[j]); initials.append(name[j]) }
             }

@@ -17,6 +17,7 @@ final class SettingsModel: ObservableObject {
     private let preferences: UserDefaults
     @Published var loginError: String?
     @Published var previewWithSpace: Bool
+    @Published var showPreviewPane: Bool
     @Published var excludedExtensionsText: String
     @Published var pinyinEnabled: Bool
     @Published var excludedPaths: [String]
@@ -26,6 +27,9 @@ final class SettingsModel: ObservableObject {
     @Published var indexPackageContents: Bool
     @Published var indexUserLibrary: Bool
     @Published var indexSystemDirs: Bool
+    @Published var includeCoreServicesApps: Bool
+    @Published var includeTrashAndCaches: Bool
+    @Published var indexDiskImages: Bool
     @Published var recording = false
     @Published var shortcutError: String?
     @Published var coverage = CoverageStats()
@@ -41,8 +45,11 @@ final class SettingsModel: ObservableObject {
     var additionalSources: (() -> [SearchSource])?
     private var inspectionGeneration = 0
     var onConfigChange: (() -> Void)?
+    var onPermissionChange: ((Bool) -> Bool)?
     var onPinyinChange: (() -> Void)?
     var onMenuBarItemChange: ((Bool) -> Void)?
+    var onPreviewPaneChange: ((Bool) -> Void)?
+    var onDiskImagesChange: (() -> Void)?
     var suspendHotKey: (() -> Void)?
     var registerHotKey: ((UInt32, UInt32) -> Bool)?
     var onContentChange: (() -> Void)?
@@ -65,7 +72,11 @@ final class SettingsModel: ObservableObject {
         indexPackageContents = !snapshot && defaults.bool(forKey: "indexPackageContents")
         indexUserLibrary = !snapshot && defaults.bool(forKey: "indexUserLibrary")
         indexSystemDirs = !snapshot && defaults.bool(forKey: "indexSystemDirs")
+        includeCoreServicesApps = !snapshot && defaults.bool(forKey: "includeCoreServicesApps")
+        includeTrashAndCaches = !snapshot && defaults.bool(forKey: "includeTrashAndCaches")
+        indexDiskImages = !snapshot && defaults.bool(forKey: "indexDiskImages")
         previewWithSpace = snapshot ? true : (preferences.object(forKey: "previewWithSpace") as? Bool ?? true)
+        showPreviewPane = snapshot ? false : (preferences.object(forKey: "showPreviewPane") as? Bool ?? true)
         excludedExtensionsText = snapshot ? "" : (preferences.stringArray(forKey: "excludedExtensions") ?? []).joined(separator: " ")
         pinyinEnabled = snapshot ? true : defaults.bool(forKey: "pinyinEnabled")
         excludedPaths = snapshot ? [] : ExcludedFolders.adding(defaults.stringArray(forKey: "userExcludedPaths") ?? [], to: [])
@@ -111,7 +122,10 @@ final class SettingsModel: ObservableObject {
         }
         if !snapshot { stats.refreshVolumes(excluding: Set((additionalSources?() ?? []).filter(\.isOnline).map { $0.store.rootPath })) }
         if coverage != stats { coverage = stats }
-        if wasGranted != granted { onContentChange?() }
+        if wasGranted != granted {
+            _ = onPermissionChange?(granted)
+            onContentChange?()
+        }
     }
     func checkFile(in window: NSWindow?) {
         guard let window else { return }
@@ -159,6 +173,25 @@ final class SettingsModel: ObservableObject {
         previewWithSpace = enabled
         preferences.set(enabled, forKey: "previewWithSpace")
     }
+    func setShowPreviewPane(_ enabled: Bool) {
+        showPreviewPane = enabled
+        preferences.set(enabled, forKey: "showPreviewPane")
+        onPreviewPaneChange?(enabled)
+    }
+    var everythingMode: Bool {
+        indexDependencyDirs && indexPackageContents && indexUserLibrary && indexSystemDirs && includeCoreServicesApps && includeTrashAndCaches && indexDiskImages
+    }
+    func setEverythingMode(_ enabled: Bool) {
+        let defaults = UserDefaults.standard
+        indexDependencyDirs = enabled; indexPackageContents = enabled; indexUserLibrary = enabled; indexSystemDirs = enabled
+        includeCoreServicesApps = enabled; includeTrashAndCaches = enabled; indexDiskImages = enabled
+        for key in ["indexDependencyDirs", "indexPackageContents", "indexUserLibrary", "indexSystemDirs", "includeCoreServicesApps", "includeTrashAndCaches", "indexDiskImages"] {
+            defaults.set(enabled, forKey: key)
+        }
+        onConfigChange?()
+        onDiskImagesChange?()
+        refresh()
+    }
     func commitExcludedExtensions() {
         excludedExtensionsText = SettingsPreferences.setExcludedExtensions(excludedExtensionsText, in: preferences)
     }
@@ -173,6 +206,12 @@ final class SettingsModel: ObservableObject {
         case "indexPackageContents": indexPackageContents = enabled
         case "indexUserLibrary": indexUserLibrary = enabled
         case "indexSystemDirs": indexSystemDirs = enabled
+        case "includeCoreServicesApps": includeCoreServicesApps = enabled
+        case "includeTrashAndCaches": includeTrashAndCaches = enabled
+        case "indexDiskImages":
+            indexDiskImages = enabled
+            UserDefaults.standard.set(enabled, forKey: key)
+            onDiskImagesChange?(); refresh(); return
         default: preconditionFailure("Unknown scope key")
         }
         UserDefaults.standard.set(enabled, forKey: key)
@@ -193,7 +232,12 @@ final class SettingsModel: ObservableObject {
         excludedPaths = paths; UserDefaults.standard.set(paths, forKey: "userExcludedPaths")
         onConfigChange?(); onContentChange?()
     }
-    func rebuild() { manager?.rescan(); rebuilding = manager != nil }
+    func rebuild() {
+        let grantedNow = snapshot ? granted : Permissions.hasFullDiskAccess()
+        granted = grantedNow
+        if onPermissionChange?(grantedNow) != true { manager?.rescan() }
+        rebuilding = manager != nil
+    }
     func beginRecording(in window: NSWindow?) {
         guard !recording, let window else { return }
         shortcutError = nil; recording = true; suspendHotKey?(); onContentChange?()
@@ -318,6 +362,10 @@ private struct SettingsForm: View {
                     Toggle(L10n.text("settings.previewSpace"), isOn: Binding(get: { model.previewWithSpace }, set: model.setPreviewWithSpace))
                     hint(L10n.text("settings.previewSpaceHint"))
                 }
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle(L10n.text("settings.previewPane"), isOn: Binding(get: { model.showPreviewPane }, set: model.setShowPreviewPane))
+                    hint(L10n.text("settings.previewPaneHint"))
+                }
             }
             Section(L10n.text("settings.index")) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -365,10 +413,17 @@ private struct SettingsForm: View {
                     .disabled(model.rebuilding || model.manager == nil)
             }
             Section {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle(L10n.text("settings.everythingMode"), isOn: Binding(get: { model.everythingMode }, set: model.setEverythingMode))
+                    hint(L10n.text("settings.everythingModeHint"))
+                }
                 scopeRow("dependency", key: "indexDependencyDirs", enabled: model.indexDependencyDirs)
                 scopeRow("packages", key: "indexPackageContents", enabled: model.indexPackageContents)
                 scopeRow("library", key: "indexUserLibrary", enabled: model.indexUserLibrary)
                 scopeRow("system", key: "indexSystemDirs", enabled: model.indexSystemDirs)
+                scopeRow("coreServices", key: "includeCoreServicesApps", enabled: model.includeCoreServicesApps)
+                scopeRow("trashCaches", key: "includeTrashAndCaches", enabled: model.includeTrashAndCaches)
+                scopeRow("diskImages", key: "indexDiskImages", enabled: model.indexDiskImages)
             } header: { Text(L10n.text("settings.scope")) }
               footer: { hint(L10n.text("settings.scopeHint")) }
             Section(L10n.text("drivesTitle")) {

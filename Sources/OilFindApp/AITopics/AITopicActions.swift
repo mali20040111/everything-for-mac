@@ -4,6 +4,8 @@ enum AITopicActions {
     static func desktopURL(_ topic: AITopic) -> URL? {
         if topic.provider == .codex { return topic.codexURL }
         if topic.provider == .workbuddy { return topic.workbuddyURL }
+        if topic.provider == .antigravity { return topic.antigravityURL }
+        if topic.provider == .harness { return topic.harnessURL }
         guard topic.provider == .claude else { return nil }
         // The desktop's local session IDs are distinct from CLI UUIDs.
         guard topic.desktopID.range(of: "^local_[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil else { return nil }
@@ -18,6 +20,13 @@ enum AITopicActions {
     static func open(_ topic: AITopic) -> Bool {
         if let url = desktopURL(topic), NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
             return NSWorkspace.shared.open(url)
+        }
+        if topic.provider == .antigravity || topic.provider == .harness {
+            if let bundleID = AITopicInstallation.bundleIdentifiers[topic.provider],
+               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                return NSWorkspace.shared.open(appURL)
+            }
+            return false
         }
         if topic.provider == .workbuddy { return false }
         // A user's explicit Open action resumes the CLI in Terminal; it sends no prompt.

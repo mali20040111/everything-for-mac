@@ -86,6 +86,7 @@ final class SearchPanel: NSPanel {
         isReleasedWhenClosed = false
         contentViewController = searchController; delegate = searchController
         searchController.hidePanel = { [weak self] in self?.hide(source: .interaction) }
+        searchController.onPreviewPaneToggle = { [weak self] in self?.updateSizeForPreview(animated: true) }
         if let layer = contentView?.layer {
             let frame = layer.frame; layer.anchorPoint = CGPoint(x: 0.5, y: 0.5); layer.frame = frame
         }
@@ -94,12 +95,25 @@ final class SearchPanel: NSPanel {
     func toggle(source: PanelSource = .hotkey) {
         if isVisible && isKeyWindow && !hiding { hide(source: source) } else { show(source: source) }
     }
+    private func preferredSize(for screen: NSScreen) -> NSSize {
+        let wide = searchController.previewPaneVisible
+        let maxW: CGFloat = wide ? 1080 : 800
+        let maxH: CGFloat = wide ? 620 : 560
+        return NSSize(width: min(maxW, screen.visibleFrame.width - 80), height: min(maxH, screen.visibleFrame.height - 120))
+    }
+    func updateSizeForPreview(animated: Bool) {
+        guard isVisible, let screen = self.screen ?? NSScreen.main else { return }
+        let size = preferredSize(for: screen)
+        let target = NSRect(x: (frame.midX - size.width / 2).rounded(), y: (frame.midY - size.height / 2).rounded(), width: size.width, height: size.height)
+        setFrame(target, display: true, animate: animated && !Theme.Motion.reduced)
+        contentView?.needsLayout = true
+    }
     func show(source: PanelSource = .interaction) {
         let cold = !isVisible
         if cold {
             let mouse = NSEvent.mouseLocation
             guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
-            let size = NSSize(width: min(800, screen.visibleFrame.width - 80), height: min(560, screen.visibleFrame.height - 120))
+            let size = preferredSize(for: screen)
             let frame = NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: (screen.frame.midY - size.height / 2).rounded(), width: size.width, height: size.height)
             setFrame(frame, display: false)
         }

@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
             return
         }
-        UpdateManager.shared.start()
+        // Custom self-maintained builds do not auto-check official releases to prevent overwriting local changes.
         UpdateManager.shared.onChange = { [weak self] in self?.refreshUpdateMenu() }
         NSApp.setActivationPolicy(.accessory)
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(reopenRequested(_:)), name: Self.showRequest, object: nil)
@@ -109,7 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private func handleHotKey() {
         if welcomeState?.isShowing == true { finishWelcome(source: .hotkey) }
-        else { panel.toggle(source: .hotkey) }
+        else {
+            if limited { syncFullDiskAccessPermission() }
+            panel.toggle(source: .hotkey)
+        }
+    }
+
+    @discardableResult
+    func syncFullDiskAccessPermission(hasAccess: Bool = Permissions.hasFullDiskAccess()) -> Bool {
+        let nextLimited = !hasAccess
+        guard let manager, nextLimited != limited else { return false }
+        limited = nextLimited
+        UserDefaults.standard.set(nextLimited, forKey: "skippedFullDiskAccess")
+        manager.updateConfig(SettingsPreferences.indexConfig(limited: nextLimited))
+        return true
     }
 
     private func startIndex(limited: Bool) {
@@ -206,15 +219,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             model.registerHotKey = { [weak self] code, mask in self?.registerHotKey(keyCode: code, modifiers: mask) ?? false }
             model.onConfigChange = { [weak self] in
                 guard let self else { return }
+                self.limited = !Permissions.hasFullDiskAccess()
+                UserDefaults.standard.set(self.limited, forKey: "skippedFullDiskAccess")
                 self.manager?.updateConfig(SettingsPreferences.indexConfig(limited: self.limited))
             }
+            model.onPermissionChange = { [weak self] granted in
+                self?.syncFullDiskAccessPermission(hasAccess: granted) ?? false
+            }
             model.onMenuBarItemChange = { [weak self] in self?.setMenuBarItemVisible($0) }
+            model.onPreviewPaneChange = { [weak self] in self?.panel.searchController.setPreviewPaneVisible($0) }
+            model.onDiskImagesChange = { [weak self] in self?.externalDrives.discoverVolumes() }
             model.onPinyinChange = { [weak self] in self?.panel.searchController.startSearch(preserveSelection: true) }
             settingsController = SettingsWindowController(model: model, appExtension: appExtension, externalDrives: externalDrives)
         }
         settingsController?.present()
     }
     func menuWillOpen(_ menu: NSMenu) {
+        syncFullDiskAccessPermission()
         refreshExtensionMenu()
         refreshUpdateMenu()
         if let store = manager?.store { countItem?.title = L10n.text("menu.indexed", Presentation.countText(store.read { store.liveCount })) }
@@ -252,18 +273,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func presentUpdate() { UpdateManager.shared.present() }
     @objc private func showSearch() {
         if welcomeState?.isShowing == true { welcomeController?.present() }
-        else { panel.show(source: .menu) }
+        else {
+            if limited { syncFullDiskAccessPermission() }
+            panel.show(source: .menu)
+        }
     }
     @objc private func reopenRequested(_ notification: Notification) {
         AppLog.logger.info("reopen requested")
         if welcomeState?.isShowing == true { welcomeController?.present() }
-        else { panel.show(source: .reopen) }
+        else {
+            if limited { syncFullDiskAccessPermission() }
+            panel.show(source: .reopen)
+        }
+    }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if limited { syncFullDiskAccessPermission() }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopenRequested(Notification(name: Self.showRequest)); return true
     }
     @objc private func openPermissions() { Permissions.openSettings() }
-    @objc private func rescan() { manager?.rescan() }
+    @objc private func rescan() {
+        if !syncFullDiskAccessPermission() { manager?.rescan() }
+    }
     @objc private func toggleLogin() {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }

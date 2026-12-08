@@ -243,9 +243,9 @@ final class ExternalDriveCatalog: ObservableObject, ExternalDriveCatalogReading 
     }
     func updateMounted(_ mounted: [ExternalVolume], now: Date = Date()) {
         #if DEBUG
-        let allowImages = allowDiskImages
+        let allowImages = allowDiskImages || UserDefaults.standard.bool(forKey: "indexDiskImages")
         #else
-        let allowImages = false
+        let allowImages = UserDefaults.standard.bool(forKey: "indexDiskImages")
         #endif
         let candidates = mounted.filter { $0.eligible(allowDiskImages: allowImages) }
         removedUntilDisconnect.formIntersection(Set(candidates.map { $0.uuid.uppercased() }))

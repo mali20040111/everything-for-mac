@@ -5,6 +5,7 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
     var selectedURL: (() -> URL?)?
     var selectedURLs: (() -> [URL])?
     var onKey: ((NSEvent) -> Bool)?
+    var onClose: (() -> Void)?
     var isVisible: Bool { QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible }
     private var previewURLs: [URL] {
         if let urls = selectedURLs?(), !urls.isEmpty { return urls }
@@ -14,7 +15,12 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
         if isVisible { close() }
         else if !previewURLs.isEmpty { QLPreviewPanel.shared().makeKeyAndOrderFront(nil) }
     }
-    func close() { if QLPreviewPanel.sharedPreviewPanelExists() { QLPreviewPanel.shared().orderOut(nil) } }
+    func close() {
+        guard QLPreviewPanel.sharedPreviewPanelExists() else { return }
+        let wasVisible = QLPreviewPanel.shared().isVisible
+        QLPreviewPanel.shared().orderOut(nil)
+        if wasVisible { onClose?() }
+    }
     func begin(_ panel: QLPreviewPanel) { panel.dataSource = self; panel.delegate = self }
     func end(_ panel: QLPreviewPanel) { panel.dataSource = nil; panel.delegate = nil }
     func refresh() { if isVisible { QLPreviewPanel.shared().reloadData() } }
@@ -25,12 +31,27 @@ final class QuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegat
     }
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         guard event.type == .keyDown else { return false }
-        if event.keyCode == 49 { return onKey?(event) ?? false }
-        if event.keyCode == 53 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "y") {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = flags.intersection([.command, .control, .option, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        // Space always dismisses an open Quick Look panel, even if opened via Cmd+Y in input mode.
+        if event.keyCode == 49 && modifiers.isEmpty {
+            close(); return true
+        }
+        if event.keyCode == 53 || (flags.contains(.command) && key == "y") {
             close(); return true
         }
         if [125, 126, 116, 121, 115, 119].contains(event.keyCode) {
             let handled = onKey?(event) ?? false; refresh(); return handled
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            close()
+            return onKey?(event) ?? false
+        }
+        if flags.contains(.command) && (key == "c" || event.keyCode == 51) {
+            let handled = onKey?(event) ?? false
+            if event.keyCode == 51 { refresh() }
+            return handled
         }
         return false
     }

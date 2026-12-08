@@ -41,6 +41,34 @@ void sift_exclude_name_batch(const uint32_t *ids, size_t count,
 /* Batch scores distinguish ASCII misses from names needing alternate-key matching. */
 static const int32_t OILFIND_SCORE_NO_MATCH = INT32_MIN;
 static const int32_t OILFIND_SCORE_FALLBACK = INT32_MIN + 1;
+static const int32_t OILFIND_SCORE_MAX = 2047;
+static const size_t OILFIND_SCORE_BUCKETS = 4096;
+typedef struct { uint32_t id; int32_t score; } SiftRanked;
+/* Fused SIMD scan + live/kind filter + relevance score + optional score histogram. */
+size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
+                            const uint8_t *flags, const uint8_t *kind,
+                            const uint8_t *depth, const uint32_t *mtime,
+                            uint32_t e0, uint32_t e1, int filter_kind,
+                            const uint8_t *needle, size_t nlen, int cs,
+                            uint32_t now, SiftRanked *out, size_t cap,
+                            uint32_t *resume, uint32_t *hist);
+/* Fused live/kind/path_mask filter + metadata relevance score + optional histogram. */
+size_t sift_filter_score_entries(uint32_t e0, uint32_t e1,
+                                 const uint8_t *flags, const uint8_t *kind,
+                                 const uint8_t *depth, const uint32_t *mtime,
+                                 uint16_t kind_mask, const uint8_t *path_mask,
+                                 int score_relevance, uint32_t now,
+                                 SiftRanked *out, size_t cap,
+                                 uint32_t *resume, uint32_t *hist);
+typedef struct { const uint8_t *bytes; size_t count; } SiftSpan;
+int sift_mark_descendant_dirs(uint32_t e0, uint32_t e1, const uint8_t *flags,
+                              const uint32_t *parents, const uint8_t *names, const uint32_t *name_off,
+                              const SiftSpan *components, size_t comp_count, uint8_t *mask);
+void sift_propagate_mask(uint8_t *mask, const uint32_t *parents, size_t count);
+size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
+                         const uint8_t *flags, const uint8_t *kind, const uint32_t *mtime,
+                         int require_user_area, int is_folders, int filter_kind,
+                         uint32_t *out, size_t cap, int bounded);
 typedef struct {
     const char *name;
     uint32_t name_len;

@@ -2,12 +2,14 @@ import Foundation
 import SQLite3
 
 public enum AITopicProvider: String, CaseIterable {
-    case claude, codex, workbuddy
+    case claude, codex, workbuddy, antigravity, harness
     public var name: String {
         switch self {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .workbuddy: return "WorkBuddy"
+        case .antigravity: return "Antigravity"
+        case .harness: return "DeepSeek Harness"
         }
     }
 }
@@ -32,6 +34,8 @@ public struct AITopic: Equatable {
     public var resumeCommand: String {
         let quote: (String) -> String = { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         if provider == .workbuddy { return workbuddyURL.map { "open " + quote($0.absoluteString) } ?? "" }
+        if provider == .antigravity { return antigravityURL.map { "open " + quote($0.absoluteString) } ?? "" }
+        if provider == .harness { return harnessURL.map { "open " + quote($0.absoluteString) } ?? "" }
         guard provider == .claude || provider == .codex else { return "" }
         let command = provider == .claude ? "claude" : "codex"
         if provider == .claude, UUID(uuidString: id) == nil,
@@ -49,6 +53,14 @@ public struct AITopic: Equatable {
               id.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil else { return nil }
         var url = URLComponents(); url.scheme = "workbuddy"; url.host = "chat"; url.path = "/" + id
         return url.url
+    }
+    public var antigravityURL: URL? {
+        guard provider == .antigravity else { return nil }
+        return URL(string: "antigravity://")
+    }
+    public var harnessURL: URL? {
+        guard provider == .harness else { return nil }
+        return URL(string: "dsh://")
     }
 }
 
@@ -75,6 +87,16 @@ final class AITopicSQL {
             throw AITopicError.database(message)
         }
         db = handle; sqlite3_busy_timeout(db, readOnly ? 100 : 1000)
+    }
+    init(uri: String) throws {
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
+        guard sqlite3_open_v2(uri, &handle, flags, nil) == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Cannot open topic index URI"
+            if let handle { sqlite3_close(handle) }
+            throw AITopicError.database(message)
+        }
+        db = handle; sqlite3_busy_timeout(db, 100)
     }
     deinit { sqlite3_close(db) }
     func run(_ sql: String) throws {

@@ -118,7 +118,7 @@ public final class UpdatePreferences {
     private let defaults: UserDefaults
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     public var automatic: Bool {
-        get { defaults.object(forKey: "automaticUpdates") as? Bool ?? true }
+        get { defaults.object(forKey: "automaticUpdates") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "automaticUpdates") }
     }
     public func skip(_ manifest: UpdateManifest) { defaults.set(manifest.version, forKey: "skippedUpdateVersion") }

@@ -1,6 +1,6 @@
 import Foundation
 
-public enum ToastKind { case copiedFile, copiedFiles, copiedPath, copiedPaths, copiedName, copiedNames, trashed, trashedItems }
+public enum ToastKind { case copiedFile, copiedFiles, copiedPath, copiedPaths, copiedName, copiedNames, trashed, trashedItems, savedQuery, removedSavedQuery }
 
 public enum Presentation {
     public static func toastText(_ kind: ToastKind, value: String, chinese: Bool) -> String {
@@ -13,6 +13,8 @@ public enum Presentation {
         case .copiedNames: return chinese ? "已拷贝 \(value) 个名称" : "Copied \(value) names"
         case .trashed: return (chinese ? "已移到废纸篓：" : "Moved to Trash: ") + value
         case .trashedItems: return chinese ? "已将 \(value) 项移到废纸篓" : "Moved \(value) items to Trash"
+        case .savedQuery: return (chinese ? "已收藏搜索：" : "Saved search: ") + value
+        case .removedSavedQuery: return (chinese ? "已取消收藏：" : "Removed saved search: ") + value
         }
     }
 

@@ -2,6 +2,7 @@ import Foundation
 import SQLite3
 import Compression
 import Darwin
+import OilFindCore
 
 private final class TopicCancellation {
     let cancelled: () -> Bool
@@ -34,6 +35,8 @@ private struct TopicSearchCacheKey: Hashable {
     let provider: String?
     let providers: [String]?
     let limit: Int
+    let includeArchived: Bool
+    let pinyin: Bool
 }
 
 private struct CachedTopicSearch {
@@ -164,8 +167,6 @@ public final class AITopicIndex {
                 UPDATE topic_chunks SET fully_live=0 WHERE id=old.chunk;
                 DELETE FROM topic_chunks WHERE id=old.chunk AND NOT EXISTS(SELECT 1 FROM topic_chunk_rows WHERE chunk=old.chunk);
             END;
-            DELETE FROM topic_scopes WHERE provider='harness';
-            DELETE FROM topics WHERE provider='harness';
             COMMIT;
             """)
         chunkSummaries = true
@@ -212,13 +213,19 @@ public final class AITopicIndex {
             }
             beforePrevious = previous; previous = value
         }
-        let separator = query ? " AND " : " "
-        var result = ""; result.reserveCapacity(values.count * 18)
+        let hex: [UInt8] = Array("0123456789abcdef".utf8)
+        let sepBytes: [UInt8] = query ? Array(" AND ".utf8) : [32]
+        var bytes: [UInt8] = []; bytes.reserveCapacity(values.count * 18)
+        var digits = [UInt8](repeating: 0, count: 16)
         for (index, value) in values.sorted().enumerated() {
             if index & 4095 == 0 { try checkpoint?() }
-            if !result.isEmpty { result += separator }; result += "x"; result += String(value, radix: 16)
+            if !bytes.isEmpty { bytes.append(contentsOf: sepBytes) }
+            bytes.append(120) // 'x'
+            var v = value, n = 0
+            repeat { digits[n] = hex[Int(v & 0xf)]; v >>= 4; n += 1 } while v != 0
+            while n > 0 { n -= 1; bytes.append(digits[n]) }
         }
-        return result
+        return String(decoding: bytes, as: UTF8.self)
     }
     private static func pack(_ data: Data, compact: Bool = false) -> Data {
         guard !data.isEmpty else { return Data([0]) }
@@ -518,14 +525,28 @@ public final class AITopicIndex {
             return UnsafeRawPointer(bytes.baseAddress!).distance(to: match)
         }
     }
-    public func count(providers: Set<AITopicProvider>? = nil) throws -> Int {
+    public func count(providers: Set<AITopicProvider>? = nil, includeArchived: Bool = false) throws -> Int {
         let values = (providers ?? Set(AITopicProvider.allCases)).sorted { $0.rawValue < $1.rawValue }
         if values.isEmpty { return 0 }
+        let archivedClause = includeArchived ? "1=1" : "archived=0"
         let filter = " AND provider IN (" + Array(repeating: "?", count: values.count).joined(separator: ",") + ")"
-        let statement = try sql.prepare("SELECT count(*) FROM topics WHERE archived=0" + filter)
+        let statement = try sql.prepare("SELECT count(*) FROM topics WHERE " + archivedClause + filter)
         statement.bind(values.map(\.rawValue))
         guard try statement.next() else { return 0 }
         return Int(statement.int(0))
+    }
+
+    public func previewMessages(for topicKey: String, limit: Int = 8) throws -> [String] {
+        let s = try statement("SELECT m.body,m.bytes FROM messages m JOIN topics t ON t.pk=m.topic WHERE t.id=? AND m.key!='meta' ORDER BY m.rowid DESC LIMIT ?")
+        s.bind([topicKey, String(max(1, limit))])
+        defer { sqlite3_reset(s.handle) }
+        var rows: [String] = []
+        while try s.next() {
+            let bytes = try buffer.decode(sqlite3_column_blob(s.handle, 0), count: Int(sqlite3_column_bytes(s.handle, 0)), length: Int(s.int(1)))
+            let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { rows.append(String(text.prefix(1200))) }
+        }
+        return rows.reversed()
     }
 
     private func literalMatch(_ topic: Int64, revision: Int64, baseBytes: Int, meta: Int64?, edited: Bool, needles: [[UInt8]], isCancelled: () -> Bool) throws -> (matched: Bool, excerpt: (row: Int64, offset: Int)?) {
@@ -618,7 +639,7 @@ public final class AITopicIndex {
         return (matches.allSatisfy { $0 }, excerpt)
     }
 
-    public func search(_ query: String, provider: AITopicProvider? = nil, providers: Set<AITopicProvider>? = nil, limit requestedLimit: Int = 100, isCancelled: @escaping () -> Bool = { false }) throws -> AITopicSearchResult {
+    public func search(_ query: String, provider: AITopicProvider? = nil, providers: Set<AITopicProvider>? = nil, limit requestedLimit: Int = 100, includeArchived: Bool = false, pinyin: Bool = true, isCancelled: @escaping () -> Bool = { false }) throws -> AITopicSearchResult {
         let began = CFAbsoluteTimeGetCurrent(), limit = max(1, requestedLimit)
         lastSearchStats = (0, 0); cacheHits = 0; resultCacheHits = 0; lastVerifiedMessageRanges = 0
         func result(_ topics: [AITopic], _ more: Bool = false) -> AITopicSearchResult { .init(topics: topics, hasMore: more, elapsedMs: (CFAbsoluteTimeGetCurrent() - began) * 1000) }
@@ -633,7 +654,7 @@ public final class AITopicIndex {
         if cacheEpoch?.version != version || cacheEpoch?.changes != changes {
             try pruneDocuments(); cacheEpoch = (version, changes)
         }
-        let cacheKey = TopicSearchCacheKey(terms: terms, provider: provider?.rawValue, providers: providers.map { $0.map(\.rawValue).sorted() }, limit: limit)
+        let cacheKey = TopicSearchCacheKey(terms: terms, provider: provider?.rawValue, providers: providers.map { $0.map(\.rawValue).sorted() }, limit: limit, includeArchived: includeArchived, pinyin: pinyin)
         if let cached = cachedSearches.first, cached.version != version || cached.changes != changes {
             cachedSearches.removeAll(keepingCapacity: true); searchCacheBytes = 0
         }
@@ -660,9 +681,20 @@ public final class AITopicIndex {
             }
             return result(topics, more)
         }
-        let knownProviders = AITopicProvider.allCases.sorted { $0.rawValue < $1.rawValue }
-        var bindings: [String] = knownProviders.map(\.rawValue)
-        var conditions: [String] = ["t.archived=0", "t.provider IN (" + Array(repeating: "?", count: knownProviders.count).joined(separator: ",") + ")"]
+        func baseFilters() -> (conditions: [String], bindings: [String]) {
+            let knownProviders = AITopicProvider.allCases.sorted { $0.rawValue < $1.rawValue }
+            var bindings: [String] = knownProviders.map(\.rawValue)
+            var conditions: [String] = ["t.provider IN (" + Array(repeating: "?", count: knownProviders.count).joined(separator: ",") + ")"]
+            if !includeArchived { conditions.insert("t.archived=0", at: 0) }
+            if let provider { conditions.append("t.provider=?"); bindings.append(provider.rawValue) }
+            if let providers {
+                let values = providers.sorted { $0.rawValue < $1.rawValue }
+                conditions.append("t.provider IN (" + Array(repeating: "?", count: values.count).joined(separator: ",") + ")")
+                bindings.append(contentsOf: values.map(\.rawValue))
+            }
+            return (conditions, bindings)
+        }
+        var (conditions, bindings) = baseFilters()
         if !terms.isEmpty {
             if incremental {
                 // Terms may occur in different chunks. Intersect topic identities per term,
@@ -676,12 +708,6 @@ public final class AITopicIndex {
                 conditions.append("t.pk IN (SELECT rowid FROM topic_fts WHERE topic_fts MATCH ?)")
                 bindings.append(Set(terms.flatMap { Self.grams($0, query: true).components(separatedBy: " AND ") }).sorted().joined(separator: " AND "))
             }
-        }
-        if let provider { conditions.append("t.provider=?"); bindings.append(provider.rawValue) }
-        if let providers {
-            let values = providers.sorted { $0.rawValue < $1.rawValue }
-            conditions.append("t.provider IN (" + Array(repeating: "?", count: values.count).joined(separator: ",") + ")")
-            bindings.append(contentsOf: values.map(\.rawValue))
         }
         let selection = " WHERE " + conditions.joined(separator: " AND ")
         let cancellation = TopicCancellation(isCancelled)
@@ -711,6 +737,33 @@ public final class AITopicIndex {
                     }
                 }
                 topics.append(topic)
+            }
+            // Supplement literal matches with Pinyin title matches for ASCII queries.
+            if pinyin && !needles.isEmpty && topics.count < limit && needles.allSatisfy({ $0.allSatisfy { $0 < 128 } }) {
+                var matchedKeys = Set(topics.map(\.key))
+                let (pConditions, pBindings) = baseFilters()
+                let ps = try sql.prepare("SELECT t.session,t.provider,t.title,t.project,t.modified,t.desktop,t.transcript,t.archived,t.excerpt FROM topics t WHERE " + pConditions.joined(separator: " AND ") + " ORDER BY t.modified DESC,t.id")
+                ps.bind(pBindings)
+                var full: [UInt8] = [], initials: [UInt8] = []
+                while try ps.next() {
+                    if isCancelled() { return result([]) }
+                    let candidate = Self.topic(ps)
+                    if matchedKeys.contains(candidate.key) { continue }
+                    var title = candidate.title
+                    title.makeContiguousUTF8()
+                    let matched = title.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
+                        guard bytes.contains(where: { $0 >= 128 }), Pinyin.shared.keys(for: bytes, full: &full, initials: &initials) else { return false }
+                        return needles.allSatisfy { needle in
+                            full.withUnsafeBufferPointer { Self.find($0, needle) != nil }
+                                || initials.withUnsafeBufferPointer { Self.find($0, needle) != nil }
+                        }
+                    } ?? false
+                    if matched {
+                        if topics.count == limit { return completed(topics, true) }
+                        matchedKeys.insert(candidate.key)
+                        topics.append(candidate)
+                    }
+                }
             }
             if isCancelled() { return result([]) }
             return completed(topics)

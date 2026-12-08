@@ -17,17 +17,21 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     let searchField = SearchField(frame: .zero)
     let filters = FilterBar(frame: .zero)
     let results = ResultsView(frame: .zero)
+    let previewPane = PreviewPane(frame: .zero)
     let footer = FooterBar(frame: .zero)
     let quickLook = QuickLook()
-    private let topLine = SeparatorView(), bottomLine = SeparatorView()
+    private let topLine = SeparatorView(), bottomLine = SeparatorView(), previewSeparator = SeparatorView()
     private let empty = StateView(.empty), indexing = StateView(.indexing)
     let syntax = SyntaxReference(frame: .zero)
     private(set) var syntaxVisible = false
+    private(set) var previewPaneVisible: Bool
     private var diagnostics: [QueryDiagnostic] = []
     private var snapshotNoAccess = false
     private let snapshot: Bool
     private let preferences: UserDefaults
     private let recentQueries: RecentQueries
+    private let savedSearches: SavedSearches
+    let frecency: FrecencyStore
     private let queue = DispatchQueue(label: "com.oiloil.find.search", qos: .userInteractive)
     private let generation = SearchGeneration(), cache = SearchCache()
     private var timer: Timer?
@@ -53,7 +57,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0)
         }
         browsingResults = browsing
-        footer.spacePreview = browsing && previewWithSpace
+        footer.spacePreview = (browsing || searchField.text.isEmpty) && previewWithSpace
     }
     var manager: IndexManager?
     var supplementaryProvider: SupplementarySearchProvider?
@@ -134,18 +138,24 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     var hidePanel: (() -> Void)?
     var onSettings: (() -> Void)?
-    init(snapshot: Bool, preferences: UserDefaults = .standard) {
+    var onPreviewPaneToggle: (() -> Void)?
+    init(snapshot: Bool, preferences: UserDefaults = .standard, frecency: FrecencyStore? = nil) {
         self.snapshot = snapshot
         self.preferences = preferences
         self.recentQueries = RecentQueries(defaults: preferences)
+        self.savedSearches = SavedSearches(defaults: preferences)
+        self.frecency = frecency ?? FrecencyStore(fileURL: snapshot ? nil : FrecencyStore.defaultURL)
+        self.previewPaneVisible = snapshot ? false : (preferences.object(forKey: "showPreviewPane") as? Bool ?? true)
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func loadView() { view = PanelSurface(snapshot: snapshot) }
     override func viewDidLoad() {
         super.viewDidLoad()
-        [searchField, topLine, filters, results, empty, indexing, bottomLine, footer, syntax].forEach(view.addSubview)
+        [searchField, topLine, filters, results, previewSeparator, previewPane, empty, indexing, bottomLine, footer, syntax].forEach(view.addSubview)
         syntax.isHidden = true
+        previewPane.isHidden = !previewPaneVisible
+        previewSeparator.isHidden = !previewPaneVisible
         syntax.onExample = { [weak self] example in
             guard let self else { return }; self.setBrowsing(false); self.searchField.text = example; self.toggleSyntax(false); self.searchField.focus(); self.startSearch()
         }
@@ -154,7 +164,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         searchField.onClear = { [weak self] in self?.recordCurrentQuery() }
         searchField.onKey = { [weak self] event in self?.handleKey(event) ?? false }
         searchField.onRecent = { [weak self] in self?.showRecentQueries() }
-        searchField.hasRecentQueries = !snapshot && !recentQueries.entries.isEmpty
+        searchField.hasRecentQueries = !snapshot && (!recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty)
         filters.onChange = { [weak self] in self?.refreshAdditionalFilter(); self?.searchField.focus(); self?.startSearch() }
         filters.onSortChange = { [weak self] in
             guard let self, !self.snapshot else { return }
@@ -171,6 +181,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         results.onSelection = { [weak self] in
             guard let self else { return }
             self.quickLook.refresh()
+            self.refreshPreviewPane()
             self.footer.fileActions = !self.results.selectedItems.isEmpty || self.results.selectedAdditional == nil
             if let item = self.results.selectedItem {
                 self.selectionAnchor = (item.source.id, item.source.store, item.id, item.path)
@@ -186,14 +197,21 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             if !active { self?.hideIfInactive() }
         }
         quickLook.selectedURL = { [weak self] in
-            guard let self, self.results.selectedItem?.source.isOnline == true else { return nil }
-            return self.selectedURL
+            guard let self, let item = self.results.selectedItem, self.isItemOnline(item) else { return nil }
+            let url = URL(fileURLWithPath: item.path)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
         quickLook.selectedURLs = { [weak self] in
             guard let self, self.stateView == nil else { return [] }
-            return self.results.selectedItems.filter { self.isItemOnline($0) }.map { URL(fileURLWithPath: $0.path) }
+            return self.results.selectedItems
+                .filter { self.isItemOnline($0) && FileManager.default.fileExists(atPath: $0.path) }
+                .map { URL(fileURLWithPath: $0.path) }
         }
         quickLook.onKey = { [weak self] event in self?.handleKey(event) ?? false }
+        quickLook.onClose = { [weak self] in
+            guard let self, let panel = self.view.window as? SearchPanel, panel.isVisible, !panel.hiding else { return }
+            panel.makeKey()
+        }
         footer.onSettings = { [weak self] in self?.onSettings?() }
         languageObserver = NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak self] _ in self?.localize() }
         setState(.indexing)
@@ -209,7 +227,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
     }
     private func localize() {
-        footer.spacePreview = browsingResults && previewWithSpace
+        footer.spacePreview = (browsingResults || searchField.text.isEmpty) && previewWithSpace
         filters.localize(); footer.localize(); empty.localize(); indexing.localize(); syntax.localize(); results.localize()
         searchField.localize()
         refreshAdditionalFilter()
@@ -226,9 +244,43 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         filters.frame = NSRect(x: 0, y: 64 + px, width: w, height: 40)
         let top: CGFloat = 104 + px
         let region = NSRect(x: 0, y: top, width: w, height: max(0, h - top - 34 - px))
-        [results, empty, indexing, syntax].forEach { $0.frame = region }
+        [empty, indexing, syntax].forEach { $0.frame = region }
+        let showPreview = previewPaneVisible && stateView == nil && !syntaxVisible
+        previewPane.isHidden = !showPreview
+        previewSeparator.isHidden = !showPreview
+        if showPreview {
+            let previewWidth = min(400, max(260, floor(w * 0.38)))
+            let listWidth = max(240, w - previewWidth - px)
+            results.frame = NSRect(x: 0, y: top, width: listWidth, height: region.height)
+            previewSeparator.frame = NSRect(x: listWidth, y: top, width: px, height: region.height)
+            previewPane.frame = NSRect(x: listWidth + px, y: top, width: w - listWidth - px, height: region.height)
+        } else {
+            results.frame = region
+        }
         bottomLine.frame = NSRect(x: 0, y: h - 34 - px, width: w, height: px)
         footer.frame = NSRect(x: 0, y: h - 34, width: w, height: 34)
+    }
+    func setPreviewPaneVisible(_ visible: Bool) {
+        guard previewPaneVisible != visible else { return }
+        previewPaneVisible = visible
+        if !snapshot { preferences.set(visible, forKey: "showPreviewPane") }
+        view.needsLayout = true
+        refreshPreviewPane()
+        onPreviewPaneToggle?()
+    }
+    func togglePreviewPane() { setPreviewPaneVisible(!previewPaneVisible) }
+    private func refreshPreviewPane() {
+        guard previewPaneVisible && stateView == nil && !syntaxVisible else { return }
+        if let item = results.selectedItem {
+            previewPane.show(file: item)
+        } else if let topic = results.selectedAdditional {
+            let provider = additionalSearchProvider
+            previewPane.show(topic: topic) { completion in
+                provider?.loadPreview(for: topic.id, completion: completion)
+            }
+        } else {
+            previewPane.clear()
+        }
     }
     func setState(_ state: StateView.State?) {
         _ = view
@@ -348,6 +400,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             }
         }
         let anchor = refresh || preserveSelection ? selectionAnchor : nil
+        let frecencyBoosts = snapshot ? [:] : frecency.allBoosts()
         queue.async { [weak self] in
             guard let self, self.generation.current(token) else { return }
             let found: SearchPresentation
@@ -357,7 +410,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 if previous?.single?.store !== store { self.cache.removeAll() }
                 guard let result = self.cache.lookup(query: query, options: options, store: store)
                     ?? Searcher.search(query, options: options, in: store, previous: previous?.single, isCancelled: { !self.generation.current(token) }), self.generation.current(token) else { return }
-                self.cache.insert(result); found = SearchPresentation(result)
+                self.cache.insert(result); found = SearchPresentation(result).applyingFrecency(frecencyBoosts, options: options)
             } else {
                 if previous?.single != nil { self.cache.removeAll() }
                 self.sourceCaches = self.sourceCaches.filter { key, _ in sources.contains { $0.id == key } }
@@ -369,7 +422,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                     }
                 }
                 guard let result = MultiSearcher.search(query, options: options, in: sources, previous: previous?.multiple, caches: self.sourceCaches, isCancelled: { !self.generation.current(token) }), self.generation.current(token) else { return }
-                found = SearchPresentation(result)
+                found = SearchPresentation(result).applyingFrecency(frecencyBoosts, options: options)
             }
             let anchoredRow = anchor.flatMap { found.index(sourceID: $0.sourceID, store: $0.store, id: $0.id, path: $0.path) }
             let row = anchoredRow ?? 0
@@ -461,6 +514,8 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         setState(result.total == 0 ? .empty : nil)
         updateFooter(result)
         refreshProgress()
+        view.needsLayout = true
+        refreshPreviewPane()
     }
     private func updateFooter(_ result: SearchPresentation) {
         footer.warning = !diagnostics.isEmpty
@@ -557,7 +612,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if modifiers == .command, let editor = searchField.input.currentEditor() {
             switch key {
             case "a": editor.selectAll(nil); setBrowsing(false); return true
-            case "c" where editor.selectedRange.length > 0: editor.copy(nil); return true
+            case "c" where !quickLook.isVisible && editor.selectedRange.length > 0: editor.copy(nil); return true
             case "x": editor.cut(nil); return true
             case "v": editor.paste(nil); return true
             default: break
@@ -567,7 +622,10 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if syntaxVisible && event.keyCode == 53 { toggleSyntax(false); return true }
         if syntaxVisible { return false }
         if [126, 125, 116, 121, 115, 119].contains(event.keyCode) { setBrowsing(true) }
-        if event.keyCode == 49 && modifiers.isEmpty && browsingResults && previewWithSpace {
+        if event.keyCode == 49 && modifiers.isEmpty && quickLook.isVisible {
+            quickLook.close(); return true
+        }
+        if event.keyCode == 49 && modifiers.isEmpty && (browsingResults || searchField.text.isEmpty) && previewWithSpace {
             previewSelected(); return true
         }
         switch event.keyCode {
@@ -592,13 +650,17 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         guard command else { return false }
         switch key {
         case "y": previewSelected(); return true
+        case "p" where modifiers == .command: togglePreviewPane(); return true
+        case "t" where modifiers == .command: openSelectedInTerminal(); return true
+        case "e" where modifiers == .command: openSelectedInEditor(); return true
+        case "d" where modifiers == .command: toggleBookmarkCurrentQuery(); return true
         case "k" where flags.intersection([.control, .option, .shift]).isEmpty:
             searchField.clearText(); return true
         case "c":
             if modifiers == [.command, .option] { copyPaths(); return true }
             if modifiers == [.command, .shift] { copyNames(); return true }
             if modifiers == .command {
-                if searchField.input.currentEditor()?.selectedRange.length ?? 0 > 0 { return false }
+                if !quickLook.isVisible && (searchField.input.currentEditor()?.selectedRange.length ?? 0 > 0) { return false }
                 copyFiles(); return true
             }
             return false
@@ -608,41 +670,65 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         default: return false
         }
     }
+    private func existingOnlineURLs() -> (online: [ResultItem], urls: [URL])? {
+        let online = onlineSelectedItems()
+        guard !online.isEmpty else { return nil }
+        let urls = online.map { URL(fileURLWithPath: $0.path) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !urls.isEmpty else { NSSound.beep(); return nil }
+        return (online, urls)
+    }
     private func openSelected() {
         if results.selectedCount <= 1, let item = results.selectedAdditional { performAdditional(item, kind: .open); return }
-        guard stateView == nil, (view.window as? SearchPanel)?.hiding != true else { return }
-        let online = onlineSelectedItems()
-        guard !online.isEmpty else { return }
-        let urls = online.map { URL(fileURLWithPath: $0.path) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !urls.isEmpty else { NSSound.beep(); return }
+        guard stateView == nil, (view.window as? SearchPanel)?.hiding != true, existingOnlineURLs() != nil else { return }
         results.pressOpen { [weak self] in
-            guard let self else { return }
-            let stillOnline = self.onlineSelectedItems().map { URL(fileURLWithPath: $0.path) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-            guard !stillOnline.isEmpty else { return }
+            guard let self, let (_, stillOnline) = self.existingOnlineURLs() else { return }
             var opened = false
-            for url in stillOnline where self.openURL(url) { opened = true }
+            for url in stillOnline where self.openURL(url) {
+                opened = true
+                if !self.snapshot { self.frecency.record(path: url.path) }
+            }
             if opened { self.hidePanel?() } else { NSSound.beep() }
         }
     }
     private func revealSelected() {
+        guard stateView == nil, let (_, urls) = existingOnlineURLs() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        hidePanel?()
+    }
+    private func openSelectedInTerminal() {
+        guard stateView == nil, let item = onlineSelectedItems().first else { return }
+        let isDir = item.flags & SiftFlag.dir != 0 && item.flags & SiftFlag.package == 0
+        if DeveloperActions.openInTerminal(path: item.path, isDirectory: isDir) {
+            if !snapshot { frecency.record(path: item.path) }
+            hidePanel?()
+        } else { NSSound.beep() }
+    }
+    private func openSelectedInEditor() {
         guard stateView == nil else { return }
         let online = onlineSelectedItems()
         guard !online.isEmpty else { return }
         let urls = online.map { URL(fileURLWithPath: $0.path) }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
-        hidePanel?()
+        if DeveloperActions.openInEditor(urls: urls) {
+            if !snapshot { for url in urls { frecency.record(path: url.path) } }
+            hidePanel?()
+        } else { NSSound.beep() }
+    }
+    private func toggleBookmarkCurrentQuery() {
+        guard !snapshot else { return }
+        let trimmed = searchField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { NSSound.beep(); return }
+        let saved = savedSearches.toggle(trimmed)
+        searchField.hasRecentQueries = !recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty
+        footer.showToast(saved ? .savedQuery : .removedSavedQuery, value: trimmed)
     }
     private func previewSelected() {
-        guard stateView == nil, !onlineSelectedItems().isEmpty else { return }
+        if quickLook.isVisible { quickLook.close(); return }
+        guard stateView == nil, existingOnlineURLs() != nil else { return }
         recordCurrentQuery(); quickLook.toggle()
     }
     private func copyFiles() {
         if results.selectedCount <= 1, let item = results.selectedAdditional { performAdditional(item, kind: .copy); return }
-        guard stateView == nil else { return }
-        let online = onlineSelectedItems()
-        guard !online.isEmpty else { return }
-        let urls = online.map { URL(fileURLWithPath: $0.path) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !urls.isEmpty else { NSSound.beep(); return }
+        guard stateView == nil, let (online, urls) = existingOnlineURLs() else { return }
         pasteboard.clearContents()
         guard pasteboard.writeObjects(urls as [NSURL]) else { NSSound.beep(); return }
         recordCurrentQuery()
@@ -652,34 +738,19 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             footer.showToast(.copiedFiles, value: Presentation.countText(urls.count))
         }
     }
-    private func copyPaths() {
+    private func copyText(field: (ResultItem) -> String, singleToast: ToastKind, multiToast: ToastKind) {
         if results.selectedCount <= 1, let item = results.selectedAdditional { performAdditional(item, kind: .copyName); return }
         guard stateView == nil else { return }
         let items = results.selectedItems
         guard !items.isEmpty else { return }
         pasteboard.clearContents()
-        pasteboard.setString(items.map(\.path).joined(separator: "\n"), forType: .string)
+        pasteboard.setString(items.map(field).joined(separator: "\n"), forType: .string)
         recordCurrentQuery()
-        if items.count == 1 {
-            footer.showToast(.copiedPath, value: items[0].path)
-        } else {
-            footer.showToast(.copiedPaths, value: Presentation.countText(items.count))
-        }
+        footer.showToast(items.count == 1 ? singleToast : multiToast,
+                         value: items.count == 1 ? field(items[0]) : Presentation.countText(items.count))
     }
-    private func copyNames() {
-        if results.selectedCount <= 1, let item = results.selectedAdditional { performAdditional(item, kind: .copyName); return }
-        guard stateView == nil else { return }
-        let items = results.selectedItems
-        guard !items.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(items.map(\.name).joined(separator: "\n"), forType: .string)
-        recordCurrentQuery()
-        if items.count == 1 {
-            footer.showToast(.copiedName, value: items[0].name)
-        } else {
-            footer.showToast(.copiedNames, value: Presentation.countText(items.count))
-        }
-    }
+    private func copyPaths() { copyText(field: \.path, singleToast: .copiedPath, multiToast: .copiedPaths) }
+    private func copyNames() { copyText(field: \.name, singleToast: .copiedName, multiToast: .copiedNames) }
     private static func canonicalParentPath(_ url: URL) -> String {
         url.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL.path
@@ -778,7 +849,10 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let definitions: [(tag: Int, title: String, key: String, modifiers: NSEvent.ModifierFlags, enabled: Bool)] = [
             (0, count > 1 ? L10n.text("ctx.openItems", countText) : L10n.text("ctx.open"), "", [], anyOnline),
             (1, L10n.text("ctx.reveal"), "", [], anyOnline),
+            (8, L10n.text("ctx.openInTerminal"), "t", .command, anyOnline),
+            (9, L10n.text("ctx.openInEditor"), "e", .command, anyOnline),
             (2, L10n.text("ctx.preview"), "", [], anyOnline),
+            (10, L10n.text("ctx.togglePreviewPane"), "p", .command, true),
             (-1, "-", "", [], false),
             (3, count > 1 ? L10n.text("ctx.copyFiles", countText) : L10n.text("ctx.copyFile"), "c", .command, anyOnline),
             (4, count > 1 ? L10n.text("ctx.copyPaths", countText) : L10n.text("ctx.copyPath"), "c", [.command, .option], count > 0),
@@ -813,36 +887,57 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private func recordCurrentQuery() {
         guard !snapshot else { return }
         recentQueries.add(searchField.text)
-        searchField.hasRecentQueries = !recentQueries.entries.isEmpty
+        searchField.hasRecentQueries = !recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty
     }
     private func showRecentQueries() {
-        guard !recentQueries.entries.isEmpty else { return }
+        guard !recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty else { return }
         recentMenu().popUp(positioning: nil, at: NSPoint(x: searchField.bounds.width - 72, y: searchField.bounds.maxY), in: searchField)
     }
     func recentMenu() -> NSMenu {
         let menu = NSMenu(); menu.delegate = self
+        let current = searchField.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty {
+            let isSaved = savedSearches.contains(current)
+            let toggle = NSMenuItem(title: L10n.text(isSaved ? "search.removeSaved" : "search.saveCurrent", current), action: #selector(toggleCurrentSavedQuery(_:)), keyEquivalent: "")
+            toggle.target = self; menu.addItem(toggle)
+            menu.addItem(.separator())
+        }
+        let saved = savedSearches.entries
+        if !saved.isEmpty {
+            let header = NSMenuItem(title: L10n.text("search.savedQueries"), action: nil, keyEquivalent: "")
+            header.isEnabled = false; menu.addItem(header)
+            for query in saved {
+                let item = NSMenuItem(title: "★ " + query, action: #selector(reuseRecentQuery(_:)), keyEquivalent: "")
+                item.target = self; item.representedObject = query; menu.addItem(item)
+            }
+            if !recentQueries.entries.isEmpty { menu.addItem(.separator()) }
+        }
         for query in recentQueries.entries {
             let item = NSMenuItem(title: query, action: #selector(reuseRecentQuery(_:)), keyEquivalent: "")
             item.target = self; item.representedObject = query; menu.addItem(item)
         }
-        menu.addItem(.separator())
-        let clear = NSMenuItem(title: L10n.text("search.clearRecentQueries"), action: #selector(clearRecentQueries(_:)), keyEquivalent: "")
-        clear.target = self; menu.addItem(clear)
+        if !recentQueries.entries.isEmpty {
+            menu.addItem(.separator())
+            let clear = NSMenuItem(title: L10n.text("search.clearRecentQueries"), action: #selector(clearRecentQueries(_:)), keyEquivalent: "")
+            clear.target = self; menu.addItem(clear)
+        }
         return menu
     }
+    @objc private func toggleCurrentSavedQuery(_ item: NSMenuItem) { toggleBookmarkCurrentQuery() }
     @objc private func reuseRecentQuery(_ item: NSMenuItem) {
         guard let query = item.representedObject as? String else { return }
         recentQueries.add(query)
         searchField.text = query; setBrowsing(false); searchField.focus(selectAll: true); startSearch()
     }
     @objc private func clearRecentQueries(_ item: NSMenuItem) {
-        recentQueries.clear(); searchField.hasRecentQueries = false
+        recentQueries.clear(); searchField.hasRecentQueries = !savedSearches.entries.isEmpty
     }
     @objc private func contextAction(_ item: NSMenuItem) {
         switch item.tag {
         case 0: openSelected(); case 1: revealSelected(); case 2: previewSelected()
         case 3: copyFiles(); case 4: copyPaths(); case 5: copyNames()
-        case 7: trashSelected(); default: break
+        case 7: trashSelected(); case 8: openSelectedInTerminal(); case 9: openSelectedInEditor()
+        case 10: togglePreviewPane(); default: break
         }
     }
     func menuWillOpen(_ menu: NSMenu) { menuTracking = true }

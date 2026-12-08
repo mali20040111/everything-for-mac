@@ -3,25 +3,25 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 CONFIGURATION=release
-APP_PATH="$PROJECT_DIR/build/Oil Find.app"
+APP_PATH="$PROJECT_DIR/build/Everything.app"
 case "${1:-}" in
     '') [[ $# -eq 0 ]] || exit 2 ;;
-    --debug) [[ $# -eq 1 ]] || exit 2; CONFIGURATION=debug; APP_PATH="$PROJECT_DIR/build/debug/Oil Find.app" ;;
+    --debug) [[ $# -eq 1 ]] || exit 2; CONFIGURATION=debug; APP_PATH="$PROJECT_DIR/build/debug/Everything.app" ;;
     *) printf '%s\n' 'Usage: scripts/build-app.sh [--debug]' >&2; exit 2 ;;
 esac
 swift build -c "$CONFIGURATION"
 BINARY_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
 rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
-cp "$BINARY_DIR/OilFind" "$APP_PATH/Contents/MacOS/OilFind"
-if [[ -f "$BINARY_DIR/oilfind-mcp" ]]; then
-    cp "$BINARY_DIR/oilfind-mcp" "$APP_PATH/Contents/MacOS/oilfind-mcp"
+cp "$BINARY_DIR/MacEverything" "$APP_PATH/Contents/MacOS/MacEverything"
+if [[ -f "$BINARY_DIR/maceverything-mcp" ]]; then
+    cp "$BINARY_DIR/maceverything-mcp" "$APP_PATH/Contents/MacOS/maceverything-mcp"
 fi
 if [[ "$CONFIGURATION" == release ]]; then
     # Release bundles omit debug symbols containing local source paths.
-    strip -S "$APP_PATH/Contents/MacOS/OilFind"
-    if [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]]; then
-        strip -S "$APP_PATH/Contents/MacOS/oilfind-mcp"
+    strip -S "$APP_PATH/Contents/MacOS/MacEverything"
+    if [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]]; then
+        strip -S "$APP_PATH/Contents/MacOS/maceverything-mcp"
     fi
 fi
 cp "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
@@ -32,8 +32,8 @@ path = sys.argv[1]
 with open(path, 'rb') as source:
     info = plistlib.load(source)
 info['CFBundleIdentifier'] += '.debug'
-info['CFBundleName'] = 'Oil Find Debug'
-info['CFBundleDisplayName'] = 'Oil Find Debug'
+info['CFBundleName'] = 'Everything Debug'
+info['CFBundleDisplayName'] = 'Everything Debug'
 info.pop('CFBundleURLTypes', None)
 with open(path, 'wb') as target:
     plistlib.dump(info, target)
@@ -54,20 +54,20 @@ for target in package["targets"]:
         name = package["name"] + "_" + target["c99name"] + ".bundle"
         shutil.copytree(binary / name, resources / name)
 ' "$BINARY_DIR" "$APP_PATH/Contents/Resources"
-SELF_SIGNED="Oil Find Self-Signed"
+SELF_SIGNED="Mac Everything Self-Signed"
 if [[ "$CONFIGURATION" == debug ]]; then
-    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/oilfind-mcp"
-    codesign --force --sign - --identifier com.oiloil.find.debug "$APP_PATH"
-elif [[ -n "${OILFIND_SIGN_IDENTITY:-}" ]]; then
-    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign "$OILFIND_SIGN_IDENTITY" --options runtime --timestamp "$APP_PATH/Contents/MacOS/oilfind-mcp"
-    codesign --force --sign "$OILFIND_SIGN_IDENTITY" --identifier com.oiloil.find --options runtime --timestamp "$APP_PATH"
+    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    codesign --force --sign - --identifier com.mali.maceverything.debug "$APP_PATH"
+elif [[ -n "${MACEVERYTHING_SIGN_IDENTITY:-}" ]]; then
+    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign "$MACEVERYTHING_SIGN_IDENTITY" --options runtime --timestamp "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    codesign --force --sign "$MACEVERYTHING_SIGN_IDENTITY" --identifier com.mali.maceverything --options runtime --timestamp "$APP_PATH"
 elif security find-identity -v -p codesigning | grep -q "\"$SELF_SIGNED\""; then
     # Stable identity: macOS keeps Full Disk Access across updates. See scripts/create-signing-cert.sh.
-    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign "$SELF_SIGNED" "$APP_PATH/Contents/MacOS/oilfind-mcp"
-    codesign --force --sign "$SELF_SIGNED" --identifier com.oiloil.find "$APP_PATH"
+    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign "$SELF_SIGNED" "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    codesign --force --sign "$SELF_SIGNED" --identifier com.mali.maceverything "$APP_PATH"
 else
-    [[ -f "$APP_PATH/Contents/MacOS/oilfind-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/oilfind-mcp"
-    codesign --force --sign - --identifier com.oiloil.find "$APP_PATH"
+    [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/maceverything-mcp"
+    codesign --force --sign - --identifier com.mali.maceverything "$APP_PATH"
 fi
 if [[ "$CONFIGURATION" == debug ]]; then
     python3 Tests/Scripts/test_debug_launch.py "$APP_PATH"

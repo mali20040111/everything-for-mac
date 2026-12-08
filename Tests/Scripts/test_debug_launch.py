@@ -12,20 +12,20 @@ import tempfile
 
 
 def check_debug_launch(source):
-    with tempfile.TemporaryDirectory(prefix="oilfind-debug-check-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="maceverything-debug-check-") as temporary:
         root = Path(temporary).resolve()
         if source.is_dir():
-            app = root / "Oil Find.app"
+            app = root / "Everything.app"
             subprocess.run(["/usr/bin/ditto", str(source), str(app)], check=True)
             with (app / "Contents/Info.plist").open("rb") as file:
                 info = plistlib.load(file)
-            assert info["CFBundleIdentifier"] == "com.oiloil.find.debug", "Debug must use its own identity"
+            assert info["CFBundleIdentifier"] == "com.mali.maceverything.debug", "Debug must use its own identity"
             assert "CFBundleURLTypes" not in info, "Debug must not claim production URL schemes"
-            executable = app / "Contents/MacOS/OilFind"
+            executable = app / "Contents/MacOS/MacEverything"
         else:
-            executable = root / "OilFind"
+            executable = root / "MacEverything"
             shutil.copy2(source, executable)
-            for resource in source.parent.glob("OilFind_*.bundle"):
+            for resource in source.parent.glob("MacEverything_*.bundle"):
                 if not resource.is_symlink() and resource.is_dir():
                     shutil.copytree(resource, root / resource.name, symlinks=True)
         home = root / "home"

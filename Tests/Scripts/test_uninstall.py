@@ -8,7 +8,7 @@ import unittest
 
 class UninstallTests(unittest.TestCase):
     def run_uninstall(self, arguments=(), initial=None, answer="y\n"):
-        with tempfile.TemporaryDirectory(prefix="oilfind-uninstall-test-") as directory:
+        with tempfile.TemporaryDirectory(prefix="maceverything-uninstall-test-") as directory:
             root = Path(directory)
             state = root / "defaults.json"
             log = root / "calls.jsonl"
@@ -22,11 +22,11 @@ import json, os, sys
 from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
-with open(os.environ['OILFIND_TEST_LOG'], 'a') as log:
+with open(os.environ['MACEVERYTHING_TEST_LOG'], 'a') as log:
     log.write(json.dumps([name, *args]) + '\\n')
 if name == 'pgrep': sys.exit(1)
 if name != 'defaults': sys.exit(0)
-path = Path(os.environ['OILFIND_TEST_DEFAULTS'])
+path = Path(os.environ['MACEVERYTHING_TEST_DEFAULTS'])
 values = json.loads(path.read_text())
 if args[0] == 'read':
     if len(args) == 2:
@@ -45,7 +45,7 @@ elif args[0] == 'write':
             for name in ("defaults", "pgrep", "rm", "security", "osascript"):
                 (root / name).symlink_to(stub)
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
-                       OILFIND_TEST_LOG=str(log), OILFIND_TEST_DEFAULTS=str(state))
+                       MACEVERYTHING_TEST_LOG=str(log), MACEVERYTHING_TEST_DEFAULTS=str(state))
             script = Path(__file__).resolve().parents[2] / "scripts/uninstall.sh"
             result = subprocess.run(["/bin/bash", str(script), *arguments], input=answer,
                                     capture_output=True, text=True, env=env)
@@ -56,7 +56,7 @@ elif args[0] == 'write':
         result, values, calls = self.run_uninstall()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(values, {})
-        self.assertIn(["security", "delete-generic-password", "-s", "com.oiloil.find.trial"], calls)
+        self.assertIn(["security", "delete-generic-password", "-s", "com.mali.maceverything.trial"], calls)
         self.assertEqual(sum(call[0] == "rm" for call in calls), 1)
 
     def test_default_preserves_both_pro_anchors_and_purge_removes_them(self):
@@ -65,11 +65,11 @@ elif args[0] == 'write':
         result, values, calls = self.run_uninstall(initial=initial)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(values, {key: value for key, value in initial.items() if key.startswith("proEvaluation")})
-        self.assertNotIn(["security", "delete-generic-password", "-s", "com.oiloil.find.pro.evaluation"], calls)
+        self.assertNotIn(["security", "delete-generic-password", "-s", "com.mali.maceverything.pro.evaluation"], calls)
         result, values, calls = self.run_uninstall(("--purge",), initial)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(values, {})
-        self.assertIn(["security", "delete-generic-password", "-s", "com.oiloil.find.pro.evaluation"], calls)
+        self.assertIn(["security", "delete-generic-password", "-s", "com.mali.maceverything.pro.evaluation"], calls)
 
     def test_decline_and_invalid_arguments_do_not_mutate_anything(self):
         for arguments, answer, status in [((), "n\n", 0), (("--invalid",), "y\n", 2), (("--purge", "extra"), "y\n", 2)]:

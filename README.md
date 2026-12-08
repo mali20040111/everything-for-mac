@@ -49,13 +49,13 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 ## Highlights
 
 ### 1. Sub-Millisecond Search & 28× Faster Cold-Start Pinyin
-- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/COilFind/coilfind.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch` in candidate loops, and fused single-pass C scan/score routines.
+- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/CMacEverything/cmaceverything.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch` in candidate loops, and fused single-pass C scan/score routines.
 - **O(N) Bucket Sort & Zero-Churn `ScratchPool`**: 4096-bucket counting sort with histogram-guided Top-5000 cutoff, parallel empty-query scanning, SIMD-accelerated anchored regex prefixes (`^IMG_\d+`), and SWAR + SplitMix64 16-slot prefetched hashing (`buildHash` 7.2× faster).
 - **25×–28× Faster First Pinyin Search**: Compiles the complete 20,992-Han reading table into the binary (`PinyinTable.swift`) and reads pre-indexed Pinyin keys directly during search — cutting cold-start `wd` search from **232.54 ms → 8.22 ms** (see [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)).
 - **Hardened Single-File Persistence**: Direct-read loading into mutable SoA buffers, `F_NOCACHE` index writes (zero OS page-cache pollution), `UUID` + `O_EXCL` atomic concurrent saves, and vectorized `sift_validate_index` integrity checks.
 
 ### 2. Real-Time Syntax Highlighting, Ghost Autocomplete & Extended Filters
-- **Undo-Safe Syntax Coloring** (`Sources/OilFindApp/SearchField.swift`): Highlights filter names, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
+- **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filter names, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
 - **Inline Ghost Autocomplete**: Suggests completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
 - **Everything-Style Extended Syntax**: Supports `depth:`, `len:`, `parent:`, `ww:`/`wholeword:`, `wfn:`/`wholefilename:`, and inclusive `size:>=`/`<=` alongside `ext:`, `noext:`, `kind:`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
 - **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (Newest / Oldest)`, or `Size (Largest / Smallest)` with a live direction indicator — works on both empty and filtered queries.
@@ -72,15 +72,15 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 - **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
 - **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
 
-### 5. Built-in MCP Server (`oilfind-mcp`)
-- Bundled zero-dependency MCP stdio binary inside `Oil Find.app/Contents/MacOS/oilfind-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Oil Find/ipc.sock`).
+### 5. Built-in MCP Server (`maceverything-mcp`)
+- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/maceverything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Mac Everything/ipc.sock`).
 - **One-Click Client Setup** in Settings for detected clients (**Claude Code**, **Claude Desktop**, **Codex**, **Antigravity**, **Cursor**, **OpenCode** — automatically showing only clients installed on your Mac).
 
 ---
 
 ## Benchmarks
 
-Measured on **Apple M4 (10-core)** with Release builds of `oilfind-cli` on a real macOS index (~359K entries; memory stays **~47.3 bytes/entry**, ~17 MB array footprint):
+Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on a real macOS index (~359K entries; memory stays **~47.3 bytes/entry**, ~17 MB array footprint):
 
 ### Hot Search — Single Volume (~344K entries) & Multi-Volume (2.34M entries)
 | Workload | Baseline (median / p95) | **Mac Everything** (median / p95) | Speedup |
@@ -119,7 +119,7 @@ Give any local coding agent sub-millisecond file and AI conversation lookup with
 | `search_ai_topics` | Full-text search across indexed local AI conversations (optionally scoped by platform) |
 | `read_ai_topic` | Read message previews for a matched AI conversation |
 
-Open **Settings → Local MCP Server** to enable one-click integration for your installed AI clients, or configure manually with `/Applications/Oil Find.app/Contents/MacOS/oilfind-mcp`.
+Open **Settings → Local MCP Server** to enable one-click integration for your installed AI clients, or configure manually with `/Applications/Everything.app/Contents/MacOS/maceverything-mcp`.
 
 ---
 
@@ -159,10 +159,10 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Mac-Everything-v1.0.0-arm64.dmg`** (drag `Oil Find.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest).
+1. Download **`Mac-Everything-v1.0.0-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
-   xattr -cr "/Applications/Oil Find.app"
+   xattr -cr "/Applications/Everything.app"
    ```
    Then launch the app and press `⇧⌘F`.
 
@@ -172,30 +172,30 @@ Requires **macOS 14+**, **Apple Silicon**, and **Xcode Command Line Tools** (ful
 ```sh
 git clone https://github.com/mali20040111/mac-everything.git
 cd mac-everything
-scripts/install.sh     # builds Release, installs /Applications/Oil Find.app, and cleans build/
+scripts/install.sh     # builds Release, installs /Applications/Everything.app, and cleans build/
 ```
 
 - **Keep Full Disk Access across rebuilds**: Run `scripts/create-signing-cert.sh` once to create a local self-signed certificate so macOS preserves Full Disk Access across `scripts/install.sh` rebuilds.
 - **Run tests & benchmarks**:
   ```sh
   swift test
-  .build/release/oilfind-cli bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
-  .build/release/oilfind-cli multi-bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
+  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
   ```
-- **Uninstall**: Quit the app and remove `/Applications/Oil Find.app` and `~/Library/Application Support/Oil Find`.
+- **Uninstall**: Quit the app and remove `/Applications/Everything.app` and `~/Library/Application Support/Mac Everything`.
 
 ---
 
 ## Architecture & Privacy
 
-- **100% Local & Private**: File indexes, frecency history, AI topic indexes, and the `0600` local MCP socket all remain strictly in `~/Library/Application Support/Oil Find/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
-- **Zero Third-Party Dependencies**: Pure Swift 5 + a single C target (`COilFind`) using Apple system frameworks only.
+- **100% Local & Private**: File indexes, frecency history, AI topic indexes, and the `0600` local MCP socket all remain strictly in `~/Library/Application Support/Mac Everything/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
+- **Zero Third-Party Dependencies**: Pure Swift 5 + a single C target (`CMacEverything`) using Apple system frameworks only.
 - **Project Layout**:
-  - `Sources/COilFind` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation
-  - `Sources/OilFindCore` — Scanner, SoA index, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
-  - `Sources/OilFindApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `PreviewPane`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
-  - `Sources/oilfind-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Oil Find.app`
-  - `Sources/oilfind-cli` — CLI scanner, query tester, and single/multi-volume benchmark tool
+  - `Sources/CMacEverything` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation
+  - `Sources/MacEverythingCore` — Scanner, SoA index, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
+  - `Sources/MacEverythingApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `PreviewPane`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
+  - `Sources/maceverything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app`
+  - `Sources/maceverything-cli` — CLI scanner, query tester, and single/multi-volume benchmark tool
 
 Deep-dive docs: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md).
 

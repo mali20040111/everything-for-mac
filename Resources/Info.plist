@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Oil Find</string>
+	<string>Everything</string>
 	<key>CFBundleExecutable</key>
-	<string>OilFind</string>
+	<string>MacEverything</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.oiloil.find</string>
+	<string>com.mali.maceverything</string>
 	<key>CFBundleName</key>
-	<string>Oil Find</string>
+	<string>Everything</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -20,10 +20,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.oiloil.find</string>
+			<string>com.mali.maceverything</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>oilfind</string>
+				<string>maceverything</string>
 			</array>
 		</dict>
 	</array>
@@ -36,11 +36,11 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Oil Find 需要读取这里的文件名来建立搜索索引。</string>
+	<string>Everything 需要读取这里的文件名来建立搜索索引。</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Oil Find 需要读取这里的文件名来建立搜索索引。</string>
+	<string>Everything 需要读取这里的文件名来建立搜索索引。</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Oil Find 需要读取这里的文件名来建立搜索索引。</string>
+	<string>Everything 需要读取这里的文件名来建立搜索索引。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

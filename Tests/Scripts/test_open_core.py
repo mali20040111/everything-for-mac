@@ -4,7 +4,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE = "OilFind" + "Pro"
+MODULE = "MacEverything" + "Pro"
 
 
 class OpenCoreTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class OpenCoreTests(unittest.TestCase):
         self.assertEqual(ignored.returncode, 0, ignored.stderr)
 
     def test_public_module_boundary(self):
-        allowed = {"Package.swift", "Sources/OilFind/main.swift"}
+        allowed = {"Package.swift", "Sources/MacEverything/main.swift"}
         # Include new source files before they have been staged. Never inspect secrets or build products.
         paths = [ROOT / "Package.swift"]
         for directory in ("Sources", "Tests", "scripts", ".github", "Resources"):

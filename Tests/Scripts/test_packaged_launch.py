@@ -13,16 +13,16 @@ import uuid
 
 
 def check_launch(package, developer_id=False, isolated_instance=False):
-    if not isolated_instance and subprocess.run(["/usr/bin/pgrep", "-x", "OilFind"], capture_output=True).returncode == 0:
-        raise RuntimeError("Quit the running Oil Find before checking the packaged launch.")
-    with tempfile.TemporaryDirectory(prefix="oilfind-launch-") as temporary:
+    if not isolated_instance and subprocess.run(["/usr/bin/pgrep", "-x", "MacEverything"], capture_output=True).returncode == 0:
+        raise RuntimeError("Quit the running Mac Everything before checking the packaged launch.")
+    with tempfile.TemporaryDirectory(prefix="maceverything-launch-") as temporary:
         root = Path(temporary).resolve()
         if package.is_dir():
-            app = root / "Oil Find.app"
+            app = root / "Everything.app"
             subprocess.run(["/usr/bin/ditto", str(package), str(app)], check=True)
         else:
             subprocess.run(["/usr/bin/ditto", "-x", "-k", str(package), str(root)], check=True)
-            app = root / "Oil Find.app"
+            app = root / "Everything.app"
         subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True)
         if developer_id:
             subprocess.run(["/usr/bin/xcrun", "stapler", "validate", str(app)], check=True)
@@ -32,12 +32,12 @@ def check_launch(package, developer_id=False, isolated_instance=False):
         if isolated_instance:
             # Verify the shipped identity above, then give only this temporary
             # launch copy its own identity so existing user instances can stay open.
-            info["CFBundleIdentifier"] = "com.oiloil.find.launch-check-" + uuid.uuid4().hex
+            info["CFBundleIdentifier"] = "com.mali.maceverything.launch-check-" + uuid.uuid4().hex
             with (app / "Contents/Info.plist").open("wb") as target:
                 plistlib.dump(info, target)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
                             "--identifier", info["CFBundleIdentifier"], str(app)], check=True)
-        workspace = root / ".oilfind-update-launch-check"
+        workspace = root / ".maceverything-update-launch-check"
         workspace.mkdir()
         (workspace / "receipt.json").write_text(json.dumps({
             "target": str(app), "version": info["CFBundleShortVersionString"],
@@ -55,7 +55,7 @@ def check_launch(package, developer_id=False, isolated_instance=False):
                            f'(deny file-write* (subpath {real_home}))\n'
                            '(deny mach-lookup (global-name "com.apple.securityd"))\n'
                            '(deny network*)\n')
-        command = ["/usr/bin/sandbox-exec", "-f", str(profile), str(app / "Contents/MacOS/OilFind"),
+        command = ["/usr/bin/sandbox-exec", "-f", str(profile), str(app / "Contents/MacOS/MacEverything"),
                    "-aiTopicsEnabled", "YES", "-aiTopicsProvider.codex.enabled", "YES",
                    "-aiTopicsProvider.claude.enabled", "NO", "-aiTopicsProvider.workbuddy.enabled", "NO",
                    "-didFinishOnboarding", "YES", "-automaticUpdates", "NO",

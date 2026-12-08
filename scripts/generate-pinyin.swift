@@ -1,4 +1,4 @@
-// Regenerate Sources/OilFindCore/PinyinTable.swift with the system transliterator.
+// Regenerate Sources/MacEverythingCore/PinyinTable.swift with the system transliterator.
 // Each token represents one scalar in U+4E00...U+9FFF. A dash denotes no reading.
 import Foundation
 import CoreFoundation

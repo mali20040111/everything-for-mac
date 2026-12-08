@@ -49,13 +49,13 @@
 ## 核心亮点
 
 ### 1. 亚毫秒级检索 & 冷启动拼音首查 28× 提速
-- **ARM64 NEON 64B 展开引擎**（`Sources/COilFind/coilfind.c`）：单指令 ASCII 大小写折叠（`vorrq_u8(v, 0x20)`）、`nameOff[]` 指数跳跃+二分定位、候选循环 `__builtin_prefetch` 软件预取，以及 C 层单遍融合扫描打分。
+- **ARM64 NEON 64B 展开引擎**（`Sources/CMacEverything/cmaceverything.c`）：单指令 ASCII 大小写折叠（`vorrq_u8(v, 0x20)`）、`nameOff[]` 指数跳跃+二分定位、候选循环 `__builtin_prefetch` 软件预取，以及 C 层单遍融合扫描打分。
 - **O(N) 桶排序与零分配缓冲池**：4096 桶计数排序 + 直方图 Top-5000 截断、`ScratchPool` 跨查询复用、锚定前缀正则（`^IMG_\d+`）走 SIMD 驱动，以及 SWAR + SplitMix64 16 槽预取哈希（哈希表构建提速 7.2×）。
 - **冷启动拼音首查提速 25×–28×**：将 20,992 个汉字读音编译为静态表（`PinyinTable.swift`），搜索热路径直接复用索引内已存拼音键，冷启动首次拼音查询 `wd` 从 **232.54 ms 降至 8.22 ms**（详测见 [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)）。
 - **单文件原子持久化**：索引加载直读入可变 SoA 缓冲、落盘启用 `F_NOCACHE` 避免污染系统页缓存、并发保存采用 `UUID` + `O_EXCL` 原子替换并做向量化完整性校验（`sift_validate_index`）。
 
 ### 2. 搜索栏实时语法高亮、Ghost 补全与扩展过滤
-- **无损 Undo 栈的实时语法高亮**（`Sources/OilFindApp/SearchField.swift`）：实时区分着色过滤器（紫）、参数（蓝）、引号短语（橙）与逻辑符（红），不影响 `⌘Z` 撤销。
+- **无损 Undo 栈的实时语法高亮**（`Sources/MacEverythingApp/SearchField.swift`）：实时区分着色过滤器（紫）、参数（蓝）、引号短语（橙）与逻辑符（红），不影响 `⌘Z` 撤销。
 - **行内 Ghost 灰字补全**：综合收藏查询、历史记录与语法关键字给出行内预测，按 `Tab` 或行尾 `→` 一键采纳。
 - **Everything 风格扩展语法**：在原有 `ext:`、`noext:`、`kind:`、`dm:`、`regex:`、`case:`、通配符与路径子树基础上，新增 `depth:`、`len:`、`parent:`、`ww:`/`wholeword:`、`wfn:`/`wholefilename:` 以及 `size:>=`/`<=`。
 - **显式正序 / 倒序排序**：排序菜单清晰列出 `名称（A→Z / Z→A）`、`修改时间（最新 / 最早）`、`大小（从大到小 / 从小到大）`，按钮实时显示方向箭头，**空搜索框与关键字检索下均即时生效**。
@@ -72,15 +72,15 @@
 - **未安装严格隐藏**：本机未安装且无缓存话题的 AI 工具绝不在设置页、AI 话题页或 MCP 中显示。
 - **可靠只读同步**：支持拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
 
-### 5. 内置本地 MCP Server（`oilfind-mcp`）
-- 随应用打包的零依赖标准 MCP stdio 服务（`Oil Find.app/Contents/MacOS/oilfind-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Oil Find/ipc.sock`）通信。
+### 5. 内置本地 MCP Server（`maceverything-mcp`）
+- 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/maceverything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Mac Everything/ipc.sock`）通信。
 - 设置页提供 **一键客户端配置**（支持 **Claude Code、Claude Desktop、Codex、Antigravity、Cursor、OpenCode**，自动只显示本机已安装客户端）。
 
 ---
 
 ## 实测性能数据
 
-测试平台：**Apple M4（10 核）**，`oilfind-cli` Release 构建，基于本机真实索引（~359K 条目，常驻数组内存仅 **~47.3 字节/条目**，约 17 MB）：
+测试平台：**Apple M4（10 核）**，`maceverything-cli` Release 构建，基于本机真实索引（~359K 条目，常驻数组内存仅 **~47.3 字节/条目**，约 17 MB）：
 
 ### 热查询性能 — 单盘（~344K 条目）与多盘（234 万条目）
 | 测试项 | 优化前基线（中位数 / p95） | **Mac Everything**（中位数 / p95） | 提速 |
@@ -119,7 +119,7 @@
 | `search_ai_topics` | 全文检索本地 AI 历史对话（支持按平台筛选） |
 | `read_ai_topic` | 读取命中 AI 话题的最新消息内容 |
 
-在应用 **设置 → 本地 MCP 服务** 中即可一键为本机已安装的 AI 客户端写入配置，也可手动将命令指向 `/Applications/Oil Find.app/Contents/MacOS/oilfind-mcp`。
+在应用 **设置 → 本地 MCP 服务** 中即可一键为本机已安装的 AI 客户端写入配置，也可手动将命令指向 `/Applications/Everything.app/Contents/MacOS/maceverything-mcp`。
 
 ---
 
@@ -159,10 +159,10 @@
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest) 下载 **`Mac-Everything-v1.0.0-arm64.dmg`**（拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest) 下载 **`Mac-Everything-v1.0.0-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
-   xattr -cr "/Applications/Oil Find.app"
+   xattr -cr "/Applications/Everything.app"
    ```
    随后打开应用按 `⇧⌘F` 即可使用。
 
@@ -172,30 +172,30 @@
 ```sh
 git clone https://github.com/mali20040111/mac-everything.git
 cd mac-everything
-scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Oil Find.app 并自动清理 build/
+scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.app 并自动清理 build/
 ```
 
 - **跨重编译保留完全磁盘访问权限**：运行一次 `scripts/create-signing-cert.sh` 创建本地自签名证书，后续 `scripts/install.sh` 升级即可自动保留权限。
 - **运行单测与性能基准**：
   ```sh
   swift test
-  .build/release/oilfind-cli bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
-  .build/release/oilfind-cli multi-bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
+  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
   ```
-- **卸载**：退出应用并删除 `/Applications/Oil Find.app` 与 `~/Library/Application Support/Oil Find`。
+- **卸载**：退出应用并删除 `/Applications/Everything.app` 与 `~/Library/Application Support/Mac Everything`。
 
 ---
 
 ## 架构与隐私
 
-- **纯本地运行、零上传**：文件索引、Frecency 记录、本地 AI 话题索引与 `0600` 本地 MCP Socket 全部只保存在 `~/Library/Application Support/Oil Find/`；手动「检查更新…」仅读取本仓库的 GitHub Releases API。
-- **零第三方依赖**：纯 Swift 5 + 单个 C 目标（`COilFind`），只使用 Apple 系统框架。
+- **纯本地运行、零上传**：文件索引、Frecency 记录、本地 AI 话题索引与 `0600` 本地 MCP Socket 全部只保存在 `~/Library/Application Support/Mac Everything/`；手动「检查更新…」仅读取本仓库的 GitHub Releases API。
+- **零第三方依赖**：纯 Swift 5 + 单个 C 目标（`CMacEverything`），只使用 Apple 系统框架。
 - **代码目录**：
-  - `Sources/COilFind` — 64B NEON 搜索、融合打分、整词匹配、预取、`getattrlistbulk`、SWAR/SplitMix64 哈希与向量化校验
-  - `Sources/OilFindCore` — 扫描、SoA 索引、编译期静态 `PinyinTable`、查询解析、O(N) 桶排序搜索、FSEvents 同步、`F_NOCACHE` 持久化、`FrecencyStore`
-  - `Sources/OilFindApp` — AppKit 面板、`SearchField` 语法高亮与 Ghost 补全、`PreviewPane`、`LocalIPCServer`、`MCPConfigManager`、`DeveloperActions`、`SavedSearches`、设置与 `AITopics/`
-  - `Sources/oilfind-mcp` — 零依赖独立 MCP stdio 服务（随 `Oil Find.app` 打包签名）
-  - `Sources/oilfind-cli` — 命令行扫描、查询校验与单盘/多盘性能基准工具
+  - `Sources/CMacEverything` — 64B NEON 搜索、融合打分、整词匹配、预取、`getattrlistbulk`、SWAR/SplitMix64 哈希与向量化校验
+  - `Sources/MacEverythingCore` — 扫描、SoA 索引、编译期静态 `PinyinTable`、查询解析、O(N) 桶排序搜索、FSEvents 同步、`F_NOCACHE` 持久化、`FrecencyStore`
+  - `Sources/MacEverythingApp` — AppKit 面板、`SearchField` 语法高亮与 Ghost 补全、`PreviewPane`、`LocalIPCServer`、`MCPConfigManager`、`DeveloperActions`、`SavedSearches`、设置与 `AITopics/`
+  - `Sources/maceverything-mcp` — 零依赖独立 MCP stdio 服务（随 `Everything.app` 打包签名）
+  - `Sources/maceverything-cli` — 命令行扫描、查询校验与单盘/多盘性能基准工具
 
 更多文档：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md)。
 

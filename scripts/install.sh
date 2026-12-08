@@ -3,7 +3,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 "$PROJECT_DIR/scripts/build-app.sh"
 
-for application in 'Sift:com.oiloil.sift' 'OilFind:com.oiloil.find'; do
+for application in 'Sift:com.oiloil.sift' 'OilFind:com.oiloil.find' 'MacEverything:com.mali.maceverything'; do
     process_name="${application%%:*}"
     bundle_id="${application#*:}"
     if pgrep -x "$process_name" >/dev/null; then
@@ -22,22 +22,38 @@ for application in 'Sift:com.oiloil.sift' 'OilFind:com.oiloil.find'; do
     fi
 done
 
+# Migrate existing local index and settings smoothly when upgrading from older bundle names.
+OLD_SUPPORT="$HOME/Library/Application Support/Oil Find"
+NEW_SUPPORT="$HOME/Library/Application Support/Mac Everything"
+if [[ -d "$OLD_SUPPORT" && ! -f "$NEW_SUPPORT/index.maceverything" ]]; then
+    mkdir -p "$NEW_SUPPORT"
+    [[ -f "$OLD_SUPPORT/index.oilfind" ]] && cp "$OLD_SUPPORT/index.oilfind" "$NEW_SUPPORT/index.maceverything"
+    [[ -f "$OLD_SUPPORT/frecency.json" ]] && cp "$OLD_SUPPORT/frecency.json" "$NEW_SUPPORT/frecency.json"
+    [[ -f "$OLD_SUPPORT/topics.sqlite" ]] && cp "$OLD_SUPPORT/topics.sqlite" "$NEW_SUPPORT/topics.sqlite"
+fi
+
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+for legacy_app in "/Applications/Oil Find.app" "/Applications/Mac Everything.app"; do
+    if [[ -d "$legacy_app" ]]; then
+        [[ -x "$LSREG" ]] && "$LSREG" -u "$legacy_app" 2>/dev/null || true
+        rm -rf "$legacy_app"
+    fi
+done
 rm -rf "/Applications/Sift.app" "$HOME/Library/Application Support/Sift" "$HOME/Library/Caches/Sift"
 if defaults read com.oiloil.sift >/dev/null 2>&1; then
     defaults delete com.oiloil.sift
 fi
-rm -rf "/Applications/Oil Find.app"
-ditto "$PROJECT_DIR/build/Oil Find.app" "/Applications/Oil Find.app"
-LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+rm -rf "/Applications/Everything.app"
+ditto "$PROJECT_DIR/build/Everything.app" "/Applications/Everything.app"
 if [[ -x "$LSREG" ]]; then
-    "$LSREG" -u "$PROJECT_DIR/build/Oil Find.app" 2>/dev/null || true
-    "$LSREG" -u "$PROJECT_DIR/build/debug/Oil Find.app" 2>/dev/null || true
-    "$LSREG" -f "/Applications/Oil Find.app" 2>/dev/null || true
+    "$LSREG" -u "$PROJECT_DIR/build/Everything.app" 2>/dev/null || true
+    "$LSREG" -u "$PROJECT_DIR/build/debug/Everything.app" 2>/dev/null || true
+    "$LSREG" -f "/Applications/Everything.app" 2>/dev/null || true
 fi
 rm -rf "$PROJECT_DIR/build"
 for ((attempt = 1; attempt <= 5; attempt++)); do
-    if open "/Applications/Oil Find.app"; then exit 0; fi
+    if open "/Applications/Everything.app"; then exit 0; fi
     if ((attempt < 5)); then sleep 1; fi
 done
-printf '%s\n' 'Oil Find could not be opened after 5 attempts.' >&2
+printf '%s\n' 'Everything could not be opened after 5 attempts.' >&2
 exit 1

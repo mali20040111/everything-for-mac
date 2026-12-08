@@ -5,6 +5,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/mali20040111/oil-find/releases/latest"><b>下载 Release</b></a>
+  &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
   <a href="#与原版的区别一览">与原版的区别</a>
@@ -13,18 +15,17 @@
   &nbsp;·&nbsp;
   <a href="#从源码构建与安装">构建安装</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/oil-oil/oil-find">原版仓库（oil-oil/oil-find）</a>
+  <a href="https://github.com/oil-oil/oil-find">原版仓库</a>
 </p>
 
 > **开源声明与致谢**
-> 本项目是基于原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)（MIT 许可证，见 [`LICENSE`](./LICENSE)）的二次开发分支（`custom/optimize`）。
-> - 如果你需要**官方签名公证的安装包**，或需要官方闭源 **Pro** 功能（图片/文档内容搜索、离线外置盘搜索），请前往原版仓库 [oil-oil/oil-find](https://github.com/oil-oil/oil-find) 或 [官网](https://find.oiloil.org) 支持原作者。
-> - 本仓库仅包含**纯开源免费版**代码，并在此基础上做了**搜索引擎底层提速、内置混合预览窗格、Frecency 智能排序、开发者快捷动作、全盘索引扩展与更多 AI 工具对话检索**等增强；同时保留了干净的 `main` 分支用于对照与同步上游。
+> 本项目是基于原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)（MIT 许可证，见 [`LICENSE`](./LICENSE)）的个人优化分支（`custom/optimize`）。
+> 本仓库只包含**纯开源免费版**代码，重点做了**搜索引擎底层提速、内置混合预览窗格、Frecency 常用度排序、开发者快捷动作、全盘索引扩展与更多 AI 工具对话检索**；同时保留了干净的 `main` 分支用于对照与同步上游。
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-zh-dark.png">
-  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find 搜索面板预览">
+  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find 优化版搜索面板：左侧实时搜索结果，右侧为带语法高亮的内置混合预览窗格">
 </picture>
 </p>
 
@@ -125,9 +126,18 @@ Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类
 
 ---
 
-## 从源码构建与安装
+## 下载安装与从源码构建
 
-本仓库只提供源码构建（不含原版闭源 Pro 模块），需要 **macOS 14+**、**Apple Silicon（M 系列芯片）** 以及 **Xcode Command Line Tools**（无需安装完整 Xcode 即可编译与打包）：
+### 方式一：直接下载 Release（推荐）
+1. 前往 [**Releases**](https://github.com/mali20040111/oil-find/releases/latest) 下载最新 `Oil-Find-*-arm64.zip`，解压后将 `Oil Find.app` 拖入「应用程序」。
+2. 由于本 Fork 为个人免费自编译（ad-hoc 签名，未经过 Apple 商业公证），首次打开如果系统提示无法验证开发者，在终端执行一次：
+   ```sh
+   xattr -cr "/Applications/Oil Find.app"
+   ```
+   然后即可正常打开使用（按 `⇧⌘F` 唤起搜索面板）。
+
+### 方式二：从源码构建
+需要 **macOS 14+**、**Apple Silicon（M 系列芯片）** 以及 **Xcode Command Line Tools**（无需安装完整 Xcode 即可编译与打包）：
 
 ```sh
 git clone -b custom/optimize https://github.com/mali20040111/oil-find.git
@@ -148,7 +158,7 @@ scripts/install.sh     # 编译 Release、覆盖安装到 /Applications/Oil Find
 ## 隐私与限制
 
 - **纯本地运行、零上传**：文件索引、Frecency 记录与本地 AI 话题索引（Claude Code、Codex、WorkBuddy、Antigravity、DeepSeek Harness）全部只保存在本机 `~/Library/Application Support/Oil Find/`。本 Fork 已禁用自动更新联网检查。
-- **系统限制**：仅支持 Apple Silicon 与 macOS 14+；不支持网络卷；外置磁盘拔出后不支持离线搜索（离线盘与图片/文档内容搜索属于原版闭源 Pro 能力，请支持[原版项目](https://github.com/oil-oil/oil-find)）。
+- **系统限制**：仅支持 Apple Silicon 与 macOS 14+；不支持网络卷；仅索引已连接的外置磁盘（拔出后不支持离线搜索）。
 
 ## 项目结构
 

@@ -5,26 +5,27 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/mali20040111/oil-find/releases/latest"><b>Download Release</b></a>
+  &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
   <a href="#upstream-vs-this-fork">What's Different</a>
   &nbsp;·&nbsp;
   <a href="#benchmarks">Benchmarks</a>
   &nbsp;·&nbsp;
-  <a href="#build--install">Build &amp; Install</a>
+  <a href="#download--build">Install</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/oil-oil/oil-find">Upstream (oil-oil/oil-find)</a>
+  <a href="https://github.com/oil-oil/oil-find">Upstream</a>
 </p>
 
 > **Upstream Attribution & License**
 > This repository is a personal fork (`custom/optimize`) of [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang**, distributed under the original **MIT License** (see [`LICENSE`](./LICENSE)).
-> - If you want **official Apple-notarized releases** or the closed-source **Pro** add-on (image/document content search and unplugged external drive search), please visit the upstream repository [oil-oil/oil-find](https://github.com/oil-oil/oil-find) or [find.oiloil.org](https://find.oiloil.org/en) to support the original author.
-> - This fork builds strictly from the **open-source free core**, adding low-level C/NEON/O(N) search optimizations, a built-in hybrid preview pane, frecency ranking, developer shortcuts, expanded index scopes, and additional local AI conversation importers. The `main` branch stays clean for tracking upstream.
+> It is built strictly from the open-source codebase, adding low-level C/NEON/O(N) search optimizations, a built-in hybrid preview pane, frecency ranking, developer shortcuts, expanded index scopes, and additional local AI conversation importers. The `main` branch stays clean for tracking upstream.
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find search panel">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find optimized fork search panel with live search results on the left and syntax-highlighted Preview Pane on the right">
 </picture>
 </p>
 
@@ -123,8 +124,17 @@ Measured on the same **Apple M4 (10-core)** using `oilfind-cli` Release builds (
 
 ---
 
-## Build & Install
+## Download & Build
 
+### Option 1: Download Prebuilt Release (Recommended)
+1. Download the latest `Oil-Find-*-arm64.zip` from [**Releases**](https://github.com/mali20040111/oil-find/releases/latest), unzip it, and move `Oil Find.app` into `/Applications`.
+2. Because this personal fork build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
+   ```sh
+   xattr -cr "/Applications/Oil Find.app"
+   ```
+   Then launch Oil Find and press `⇧⌘F`.
+
+### Option 2: Build from Source
 Requires **macOS 14+**, **Apple silicon**, and **Xcode Command Line Tools** (full Xcode is not required to build or install; full Xcode is only needed to run `swift test`):
 
 ```sh
@@ -146,7 +156,7 @@ scripts/install.sh     # builds Release, installs /Applications/Oil Find.app, an
 ## Privacy & Limits
 
 - **100% Local**: File indexes, frecency history, and local AI topic indexes (Claude Code, Codex, WorkBuddy, Antigravity, DeepSeek Harness) are stored strictly in `~/Library/Application Support/Oil Find/` with zero uploads. Upstream update checks are disabled in this fork.
-- **Limits**: Apple silicon and macOS 14+ only; network volumes are not indexed; unplugged external drive search and image/document content search belong to the upstream closed-source Pro edition ([oil-oil/oil-find](https://github.com/oil-oil/oil-find)).
+- **Limits**: Apple silicon and macOS 14+ only; network volumes are not indexed; external drives are searched while connected.
 
 ## Project Layout
 

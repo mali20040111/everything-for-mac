@@ -10,9 +10,10 @@ enum SnapshotError: Error, CustomStringConvertible {
 enum Snapshot {
     static func run(_ arguments: [String], appExtension: ApplicationExtension? = nil, externalDrives: ExternalDriveCatalog = ExternalDriveCatalog()) throws {
         let allowed = Set(["--snapshot", "--state", "--query", "--filter", "--sort", "--select", "--appearance", "--db", "--settings-scroll", "--language", "--coverage", "--update-notes", "--update-scroll", "--topic-index"])
-        var values: [String: String] = [:], i = 0, granted = false
+        var values: [String: String] = [:], i = 0, granted = false, preview = false
         while i < arguments.count {
             if arguments[i] == "--granted" { granted = true; i += 1; continue }
+            if arguments[i] == "--preview" { preview = true; i += 1; continue }
             guard allowed.contains(arguments[i]), i + 1 < arguments.count else { throw SnapshotError.failed("Invalid snapshot argument: \(arguments[i])") }
             values[arguments[i]] = arguments[i + 1]; i += 2
         }
@@ -144,16 +145,19 @@ enum Snapshot {
         let panel = SearchPanel(snapshot: true)
         panel.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
         let controller = panel.searchController
+        controller.view.appearance = panel.appearance
         controller.supplementaryProvider = appExtension?.supplementarySearchProvider
         controller.additionalSearchProvider = topicSearch
         try controller.prepareSnapshot(state: state, query: values["--query"] ?? "readme", options: SearchOptions(sort: key, ascending: key == .name, kind: kind == 0 || filter == "additional" ? nil : UInt8(kind)), store: store, selection: selection, additionalSources: externalDrives.searchSources() + (appExtension?.searchSources() ?? []), additionalOnly: filter == "additional")
+        if preview { controller.setPreviewPaneVisible(true) }
         let view = controller.view
-        view.frame = NSRect(origin: .zero, size: Theme.panelSize)
+        view.frame = NSRect(origin: .zero, size: preview ? NSSize(width: 1080, height: 620) : Theme.panelSize)
         view.layoutSubtreeIfNeeded(); view.displayIfNeeded()
         let deadline = Date().addingTimeInterval(1)
         while !controller.results.icons.isIdle && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
+        if preview { RunLoop.main.run(until: Date().addingTimeInterval(0.35)) }
         view.layoutSubtreeIfNeeded()
         if let warmup = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: warmup) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))

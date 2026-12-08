@@ -219,5 +219,5 @@ scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.
 | [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)<br>原作者 Lin Zhihuang（MIT） | 超紧凑 ~47 B/条目 SoA 索引、`getattrlistbulk` 批量扫描、APFS 双设备与 FSEvents 实时同步、原生 AppKit 轻量底座 | **热查询提速 2×–14×**（64B NEON + C 层融合打分 + O(N) 桶排序 + SWAR/SplitMix64 哈希）、**冷启动拼音首查提速 25×–28×**（编译期 20,992 汉字表）、显式正/倒序排序（空搜索框同样生效）、懒加载右侧预览窗格（`⌘P`）、Frecency 常用度置顶、`⌘T`/`⌘E`/`⌘D` 快捷动作、新增 4 个 AI 平台（Antigravity/Harness/Cursor/OpenCode）及 Codex/Antigravity 关键 Bug 修复 |
 | [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | `depth:`/`len:`/`parent:`/`ww:`/`wfn:` 扩展过滤语法、实时语法高亮与 Ghost 补全、`F_NOCACHE` 落盘、`__builtin_prefetch` 预取、Unix Socket IPC + 本地 MCP Server | **拒绝引入 GB 级内存 Trigram 倒排索引**，坚持 **~47 B/条目**（36 万文件仅 ~17 MB）；坚持**单文件原子持久化**（`UUID` + `O_EXCL` + 向量化校验）而非复杂多文件 WAL；内置 MCP 除文件搜索外还原生支持 **AI 话题检索/阅读**与**设置页一键客户端配置** |
 
-- **开源协议**：沿用 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Lin Zhihuang`）。
+- **开源协议**：采用 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Betsy (mali20040111)` & `Copyright (c) 2026 Lin Zhihuang`）。
 - **维护与协作**：由 **Betsy（[@mali20040111](https://github.com/mali20040111)）** 与 **Antigravity** 共同打造与维护。

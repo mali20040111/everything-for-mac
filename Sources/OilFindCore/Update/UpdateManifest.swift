@@ -83,6 +83,13 @@ public struct UpdateManifest: Codable, Equatable {
     public let notes: Notes
     public var release: UpdateVersion { UpdateVersion(version, build: build)! }
 
+    public init(version: String, build: Int, url: URL, size: Int64, sha256: String,
+                minimumSystemVersion: String, published: String, notes: Notes) {
+        self.version = version; self.build = build; self.url = url; self.size = size
+        self.sha256 = sha256; self.minimumSystemVersion = minimumSystemVersion
+        self.published = published; self.notes = notes
+    }
+
     public static func parse(_ data: Data, allowLocalhost: Bool = false) throws -> Self {
         guard data.count <= 1_048_576, let value = try? JSONDecoder().decode(Self.self, from: data),
               UpdateVersion(value.version, build: value.build) != nil, value.size > 0,

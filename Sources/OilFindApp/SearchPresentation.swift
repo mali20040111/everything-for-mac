@@ -161,8 +161,8 @@ final class SearchPresentation {
     func including(_ items: [AdditionalSearchItem], options: SearchOptions, elapsedMs: Double = 0) -> SearchPresentation {
         let result = copyFiles(); result.additionalElapsedMs = elapsedMs
         guard !items.isEmpty else { return result }
-        let sort = query.isEmpty ? SortKey.modified : options.sort
-        let ascending = !query.isEmpty && options.ascending
+        let sort = (query.isEmpty && options.sort == .relevance) ? SortKey.modified : options.sort
+        let ascending = (query.isEmpty && options.sort == .relevance) ? false : options.ascending
         var supplementedScoreMap: [String: [UInt32: Int32]] = [:]
         if sort == .relevance && supplementedRows != nil {
             if let single {

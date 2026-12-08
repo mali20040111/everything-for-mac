@@ -48,7 +48,6 @@ final class FooterBar: FlippedView {
     private let statusDot = StatusDot(frame: .zero)
     private let status = Theme.label(11.5, .regular, .secondaryLabelColor)
     private let hints = [KeyHint("↩", L10n.text("hint.open")), KeyHint("⌘↩", L10n.text("hint.reveal")), KeyHint("⌘Y", L10n.text("hint.preview")), KeyHint("⌘C", L10n.text("hint.copy"))]
-    private let utilityDivider = SeparatorView()
     private let settings = SettingsButton()
     var onSettings: (() -> Void)?
     private let syntax = KeyHint("⌘/", L10n.text("hint.syntax"))
@@ -77,7 +76,7 @@ final class FooterBar: FlippedView {
         statusDot.wantsLayer = true
         status.wantsLayer = true; toast.wantsLayer = true; toast.alphaValue = 0
         toast.lineBreakMode = .byTruncatingMiddle
-        addSubview(statusDot); addSubview(status); addSubview(toast); hints.forEach(addSubview); addSubview(utilityDivider); addSubview(syntax); addSubview(settings)
+        addSubview(statusDot); addSubview(status); addSubview(toast); hints.forEach(addSubview); addSubview(syntax); addSubview(settings)
         settings.onPress = { [weak self] in self?.onSettings?() }
         actionable = false
     }
@@ -113,58 +112,44 @@ final class FooterBar: FlippedView {
     override func layout() {
         super.layout()
         let h = bounds.height
-        let px = Theme.pixel(self)
+        let leftMargin: CGFloat = 18
+        let rightMargin: CGFloat = 18
         let activeHints = fileActions ? hints : [hints[0], hints[3]]
         let showActions = actionable && !warning
         hints.forEach { $0.isHidden = !showActions || !activeHints.contains($0) }
-        let primaryHints = showActions ? activeHints : []
+        let visibleHints = showActions ? activeHints + [syntax] : [syntax]
 
-        // Right utility zone: [divider]  [⌘/ 语法]  [⚙ 设置]
-        settings.frame = NSRect(x: bounds.width - 18 - settings.desiredWidth, y: (h - 26) / 2, width: settings.desiredWidth, height: 26)
-        let syntaxW = syntax.desiredWidth
-        syntax.frame = NSRect(x: settings.frame.minX - 12 - syntaxW, y: (h - 19) / 2, width: syntaxW, height: 19)
-        let dividerX = syntax.frame.minX - 14
-        utilityDivider.isHidden = primaryHints.isEmpty
-        utilityDivider.frame = NSRect(x: dividerX, y: (h - 14) / 2, width: px, height: 14)
-
-        // Left status zone: [dot] [status text]
         let dotSize: CGFloat = 6
         let showDot = !status.stringValue.isEmpty
         statusDot.isHidden = !showDot
-        statusDot.frame = NSRect(x: 18, y: (h - dotSize) / 2, width: dotSize, height: dotSize)
-        let statusStartX: CGFloat = showDot ? 30 : 18
-        let naturalStatusW = status.stringValue.isEmpty ? 0 : Theme.textWidth(status.stringValue, font: status.font!) + 4
+        statusDot.frame = NSRect(x: leftMargin, y: (h - dotSize) / 2, width: dotSize, height: dotSize)
+        let statusStartX = showDot ? leftMargin + dotSize + 6 : leftMargin
+        let naturalStatusTextW = status.stringValue.isEmpty ? 0 : ceil(status.sizeThatFits(NSSize(width: 400, height: 16)).width) + 2
+        let naturalStatusBlockW = showDot ? (dotSize + 6 + naturalStatusTextW) : naturalStatusTextW
 
-        if primaryHints.isEmpty {
-            let statusMaxW = max(0, syntax.frame.minX - 16 - statusStartX)
-            status.frame = NSRect(x: statusStartX, y: (h - 16) / 2, width: statusMaxW, height: 16)
-            toast.frame = NSRect(x: 18, y: (h - 16) / 2, width: max(0, syntax.frame.minX - 34), height: 16)
-            return
-        }
+        let settingsW = settings.desiredWidth
+        let settingsX = bounds.width - rightMargin - settingsW
+        settings.frame = NSRect(x: settingsX, y: (h - 26) / 2, width: settingsW, height: 26)
 
-        // Center primary shortcut zone with balanced spacing between left status and right utilities.
-        let sumW = primaryHints.reduce(0) { $0 + $1.desiredWidth }
-        let maxAvailForCenterAndStatus = max(0, dividerX - 14 - statusStartX)
-        let desiredGap: CGFloat = 16
-        let minGap: CGFloat = 10
-        let idealStatusW = min(naturalStatusW, max(120, maxAvailForCenterAndStatus - sumW - CGFloat(primaryHints.count - 1) * minGap - 20))
-        let centerLeftBound = statusStartX + idealStatusW + 18
-        let centerRightBound = dividerX - 16
-        let centerSpace = max(0, centerRightBound - centerLeftBound)
-        let gap: CGFloat = primaryHints.count > 1
-            ? max(minGap, min(desiredGap, (centerSpace - sumW) / CGFloat(primaryHints.count - 1)))
-            : 0
-        let groupW = sumW + CGFloat(max(0, primaryHints.count - 1)) * gap
+        // Distribute all visible footer elements with strictly equal gaps from left edge to right edge.
+        let hintsSumW = visibleHints.reduce(CGFloat(0)) { $0 + $1.desiredWidth }
+        let totalSpan = max(0, bounds.width - leftMargin - rightMargin)
+        let gapCount = CGFloat(visibleHints.count + (naturalStatusBlockW > 0 ? 1 : 0))
+        let minGap: CGFloat = 8
 
-        // Center nicely in the middle zone (clamped so it never overlaps status or divider).
-        var x = centerLeftBound + max(0, (centerSpace - groupW) / 2)
-        if x + groupW > centerRightBound {
-            x = max(statusStartX + 40, centerRightBound - groupW)
-        }
-        status.frame = NSRect(x: statusStartX, y: (h - 16) / 2, width: max(0, x - 16 - statusStartX), height: 16)
-        toast.frame = NSRect(x: 18, y: (h - 16) / 2, width: max(0, x - 34), height: 16)
+        var statusBlockW = naturalStatusBlockW
+        let maxStatusBlockW = max(60, totalSpan - hintsSumW - settingsW - gapCount * minGap)
+        if statusBlockW > maxStatusBlockW { statusBlockW = maxStatusBlockW }
 
-        for hint in primaryHints {
+        let usedW = statusBlockW + hintsSumW + settingsW
+        let gap = gapCount > 0 ? max(minGap, (totalSpan - usedW) / gapCount) : 0
+
+        let statusTextW = max(0, statusBlockW - (showDot ? dotSize + 6 : 0))
+        status.frame = NSRect(x: statusStartX, y: (h - 16) / 2, width: statusTextW, height: 16)
+        toast.frame = NSRect(x: leftMargin, y: (h - 16) / 2, width: max(0, statusBlockW + gap - 8), height: 16)
+
+        var x = leftMargin + (statusBlockW > 0 ? statusBlockW + gap : 0)
+        for hint in visibleHints {
             hint.frame = NSRect(x: x.rounded(), y: (h - 19) / 2, width: hint.desiredWidth, height: 19)
             x += hint.desiredWidth + gap
         }

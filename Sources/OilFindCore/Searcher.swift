@@ -462,12 +462,16 @@ public enum Searcher {
         let cancelled = UnsafeMutablePointer<UInt8>.allocate(capacity: workers)
         cancelled.initialize(repeating: 0, count: workers)
         defer { cancelled.deallocate() }
+        let customSort = options.sort != .relevance
+        let effectiveOptions = customSort ? options : SearchOptions(sort: .modified, ascending: false, kind: options.kind, pinyin: options.pinyin)
         partials.withUnsafeMutableBufferPointer { outputs in
             DispatchQueue.concurrentPerform(iterations: workers) { worker in
                 var block = worker
                 let cap = isApps ? 4096 : 200
                 let buf = UnsafeMutablePointer<UInt32>.allocate(capacity: cap)
                 defer { buf.deallocate() }
+                var localHeap: [SiftRanked] = []
+                if customSort && !isApps { localHeap.reserveCapacity(200) }
                 while block < chunkCount {
                     if isCancelled() { cancelled[worker] = 1; break }
                     let e0 = 1 + block * chunkSize, e1 = min(e0 + chunkSize, store.count)
@@ -481,26 +485,41 @@ public enum Searcher {
                             cur = end
                         }
                         outputs[block] = collected
-                    } else {
+                    } else if !customSort {
                         let n = sift_recent_chunk(UInt32(e0), UInt32(e1), store.flags, store.kind, store.mtime, requireUserArea ? 1 : 0, isFolders ? 1 : 0, filterKind, buf, 200, 1)
                         outputs[block] = Array(UnsafeBufferPointer(start: buf, count: n))
+                    } else {
+                        localHeap.removeAll(keepingCapacity: true)
+                        let forbidden: UInt8 = SiftFlag.deleted | SiftFlag.hidden | SiftFlag.noise | SiftFlag.inPackage
+                        var i = e0
+                        while i < e1 {
+                            if (i & 4095) == 0 && isCancelled() { cancelled[worker] = 1; break }
+                            let f = store.flags[i]
+                            if (f & forbidden) == 0 &&
+                               (!requireUserArea || (f & SiftFlag.userArea) != 0) &&
+                               (isFolders ? (f & SiftFlag.dir) != 0 : (f & SiftFlag.dir) == 0) &&
+                               (filterKind < 0 || Int32(store.kind[i]) == filterKind) {
+                                pushTop(SiftRanked(id: UInt32(i), score: 0), limit: 200, heap: &localHeap, options: effectiveOptions, store: store)
+                            }
+                            i += 1
+                        }
+                        outputs[block] = localHeap.map(\.id)
                     }
                     block += workers
                 }
             }
         }
         if (0..<workers).contains(where: { cancelled[$0] != 0 }) || isCancelled() { return nil }
-        let recentOptions = SearchOptions(sort: .modified)
         var merged: [SiftRanked] = []
         merged.reserveCapacity(isApps ? 256 : 200)
         for chunk in partials {
             for id in chunk {
                 let entry = SiftRanked(id: id, score: 0)
                 if isApps { merged.append(entry) }
-                else { pushTop(entry, limit: 200, heap: &merged, options: recentOptions, store: store) }
+                else { pushTop(entry, limit: 200, heap: &merged, options: effectiveOptions, store: store) }
             }
         }
-        merged.sort { better($0, $1, options: recentOptions, store: store) }
+        merged.sort { better($0, $1, options: effectiveOptions, store: store) }
         if isCancelled() { return nil }
         let ids = merged.map(\.id)
         return SearchResult(store: store, query: query, options: options, items: ids, total: ids.count, sortedCount: ids.count, elapsedMs: (CFAbsoluteTimeGetCurrent() - started) * 1000, scores: [])

@@ -66,4 +66,19 @@ final class ExtendedFilterTests: XCTestCase {
             "very_long_filename_here.md", "a.txt"
         ])
     }
+
+    func testEmptyQueryHonorsExplicitSortAndDirection() throws {
+        let (root, store) = try makeFixtureStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let sizeDesc = try XCTUnwrap(Searcher.search(Query.parse(""), options: SearchOptions(sort: .size, ascending: false), in: store))
+        let sizeAsc = try XCTUnwrap(Searcher.search(Query.parse(""), options: SearchOptions(sort: .size, ascending: true), in: store))
+        XCTAssertEqual(store.name(try XCTUnwrap(sizeDesc.items.first)), "test.swift")
+        XCTAssertEqual(store.size(try XCTUnwrap(sizeAsc.items.first)), 10)
+
+        let nameAsc = try XCTUnwrap(Searcher.search(Query.parse(""), options: SearchOptions(sort: .name, ascending: true), in: store))
+        let nameDesc = try XCTUnwrap(Searcher.search(Query.parse(""), options: SearchOptions(sort: .name, ascending: false), in: store))
+        XCTAssertEqual(store.name(try XCTUnwrap(nameAsc.items.first)), "a.txt")
+        XCTAssertEqual(store.name(try XCTUnwrap(nameDesc.items.first)), "very_long_filename_here.md")
+    }
 }

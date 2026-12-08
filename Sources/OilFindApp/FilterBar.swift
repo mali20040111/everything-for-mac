@@ -61,6 +61,10 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         for (i, button) in buttons.enumerated() { button.active = i == (additionalSelected ? Self.names.count : Int(options.kind ?? 0)) }
         let sortTitle = L10n.text("sort." + Self.sortName(options.sort))
         let changedSort = sortButton.title != sortTitle
+        let symbolName: String
+        if options.sort == .relevance { symbolName = "arrow.up.arrow.down" }
+        else { symbolName = options.ascending ? "arrow.up" : "arrow.down" }
+        sortButton.trailingSymbol = Theme.symbol(symbolName, size: 10, weight: .medium)
         sortButton.title = sortTitle; sortButton.needsDisplay = true
         if laidOut { moveCapsule(animated: window?.isVisible == true) }
         if changedSort || sortButton.frame.isEmpty { needsLayout = true }
@@ -96,20 +100,34 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         let count = Self.names.count + (additionalTitle == nil ? 0 : 1)
         select(((additionalSelected ? Self.names.count : Int(options.kind ?? 0)) + delta + count) % count)
     }
+    private static let sortChoices: [(key: SortKey, ascending: Bool, l10nKey: String, separatorBefore: Bool)] = [
+        (.relevance, false, "sort.relevance", false),
+        (.name, true, "sort.nameAsc", true),
+        (.name, false, "sort.nameDesc", false),
+        (.modified, false, "sort.modifiedDesc", true),
+        (.modified, true, "sort.modifiedAsc", false),
+        (.size, false, "sort.sizeDesc", true),
+        (.size, true, "sort.sizeAsc", false)
+    ]
     private func showSortMenu() {
         guard isEnabled else { return }
         let menu = NSMenu(); menu.delegate = self
-        for (i, key) in [SortKey.relevance, .name, .modified, .size].enumerated() {
-            let item = NSMenuItem(title: L10n.text("sort." + Self.sortName(key)), action: #selector(sortSelected(_:)), keyEquivalent: "")
-            item.tag = i; item.target = self; item.state = options.sort == key ? .on : .off
+        for (i, choice) in Self.sortChoices.enumerated() {
+            if choice.separatorBefore { menu.addItem(.separator()) }
+            let item = NSMenuItem(title: L10n.text(choice.l10nKey), action: #selector(sortSelected(_:)), keyEquivalent: "")
+            item.tag = i; item.target = self
+            let selected = options.sort == choice.key && (choice.key == .relevance || options.ascending == choice.ascending)
+            item.state = selected ? .on : .off
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: sortButton.frame.minX, y: sortButton.frame.maxY), in: self)
     }
     @objc private func sortSelected(_ item: NSMenuItem) {
-        let key = [SortKey.relevance, .name, .modified, .size][item.tag]
-        options.ascending = options.sort == key && key != .relevance ? !options.ascending : key == .name
-        options.sort = key; onSortChange?(); onChange?()
+        guard item.tag >= 0, item.tag < Self.sortChoices.count else { return }
+        let choice = Self.sortChoices[item.tag]
+        options.sort = choice.key
+        options.ascending = choice.ascending
+        onSortChange?(); onChange?()
     }
     func menuWillOpen(_ menu: NSMenu) { onMenuTracking?(true) }
     func menuDidClose(_ menu: NSMenu) { onMenuTracking?(false) }

@@ -217,4 +217,23 @@ final class FeatureUpgradeTests: XCTestCase {
             XCTAssertEqual(topics.map(\.title), ["Real User Conversation"])
         }
     }
+
+    func testGitHubReleaseUpdateParserAndComparison() throws {
+        let samePayload = Data("""
+        {"tag_name":"v1.0.0","html_url":"https://github.com/mali20040111/oil-find-turbo/releases/tag/v1.0.0","published_at":"2026-12-08T07:00:00Z","body":"- Initial Turbo release"}
+        """.utf8)
+        let same = try XCTUnwrap(UpdateManager.parseGitHubRelease(samePayload))
+        XCTAssertEqual(same.version, "1.0.0")
+        let running = try XCTUnwrap(UpdateVersion("1.0.0", build: 100))
+        let prefs = UpdatePreferences(defaults: UserDefaults(suiteName: "oilfind-upd-\(UUID().uuidString)")!)
+        XCTAssertFalse(prefs.shouldOffer(same, current: running, system: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0), manual: true))
+
+        let newerPayload = Data("""
+        {"tag_name":"v1.1.0","html_url":"https://github.com/mali20040111/oil-find-turbo/releases/tag/v1.1.0","published_at":"2026-12-09T07:00:00Z","body":"- Faster search\\n- New UI"}
+        """.utf8)
+        let newer = try XCTUnwrap(UpdateManager.parseGitHubRelease(newerPayload))
+        XCTAssertEqual(newer.version, "1.1.0")
+        XCTAssertEqual(newer.notes.zh, ["Faster search", "New UI"])
+        XCTAssertTrue(prefs.shouldOffer(newer, current: running, system: OperatingSystemVersion(majorVersion: 15, minorVersion: 0, patchVersion: 0), manual: true))
+    }
 }

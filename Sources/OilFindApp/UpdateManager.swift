@@ -13,6 +13,8 @@ enum UpdateState: Equatable {
 
 final class UpdateManager: ObservableObject {
     static let shared = UpdateManager()
+    static let releasesPageURL = URL(string: "https://github.com/mali20040111/oil-find-turbo/releases/latest")!
+    static let releasesAPIURL = URL(string: "https://api.github.com/repos/mali20040111/oil-find-turbo/releases/latest")!
     static var current: UpdateVersion {
         UpdateVersion(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0",
                       build: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "7") ?? 7)
@@ -59,10 +61,12 @@ final class UpdateManager: ObservableObject {
         #if !DEBUG
         guard !snapshot, !state.busy else { return }
         setState(.checking)
+        let currentVersion = Self.current
         Task { @MainActor in
             do {
-                let latest = try await UpdateClient(version: Self.current.version.text).check()
-                if preferences.shouldOffer(latest, current: Self.current, system: ProcessInfo.processInfo.operatingSystemVersion, manual: manual) {
+                let latest = try await Self.fetchLatestGitHubRelease(currentVersion: currentVersion.version.text)
+                if let latest,
+                   preferences.shouldOffer(latest, current: currentVersion, system: ProcessInfo.processInfo.operatingSystemVersion, manual: manual) {
                     manifest = latest; setState(.available); present()
                 } else if manual {
                     manifest = nil; setState(.latest); present()
@@ -70,11 +74,59 @@ final class UpdateManager: ObservableObject {
                     setState(manifest == nil ? .idle : .available)
                 }
             } catch {
-                if manual { setState(.failed((error as? UpdateFailure) ?? .other)); present() }
+                if manual { setState(.failed((error as? UpdateFailure) ?? .network)); present() }
                 else { setState(manifest == nil ? .idle : .available) }
             }
         }
         #endif
+    }
+    static func fetchLatestGitHubRelease(currentVersion: String) async throws -> UpdateManifest? {
+        var request = URLRequest(url: releasesAPIURL)
+        request.timeoutInterval = 15
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("OilFindTurbo/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw UpdateFailure.network
+        }
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw UpdateFailure.network
+        }
+        return parseGitHubRelease(data)
+    }
+    static func parseGitHubRelease(_ data: Data) -> UpdateManifest? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawTag = json["tag_name"] as? String else { return nil }
+        let version = rawTag.hasPrefix("v") || rawTag.hasPrefix("V") ? String(rawTag.dropFirst()) : rawTag
+        guard SemanticVersion(version) != nil else { return nil }
+        let htmlURL = (json["html_url"] as? String).flatMap(URL.init(string:)) ?? releasesPageURL
+        let rawBody = (json["body"] as? String) ?? ""
+        let bulletLines = rawBody
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.hasPrefix("- ") || $0.hasPrefix("* ") }
+            .map { line -> String in
+                String(line.dropFirst(2))
+                    .replacingOccurrences(of: "**", with: "")
+                    .replacingOccurrences(of: "`", with: "")
+            }
+            .prefix(8)
+        let notesList = bulletLines.isEmpty
+            ? [L10n.text("update.githubNotesFallback")]
+            : Array(bulletLines)
+        let published = ((json["published_at"] as? String) ?? "").prefix(10)
+        return UpdateManifest(
+            version: version,
+            build: 0,
+            url: htmlURL,
+            size: 1,
+            sha256: String(repeating: "0", count: 64),
+            minimumSystemVersion: "14.0",
+            published: published.count == 10 ? String(published) : "2026-01-01",
+            notes: UpdateManifest.Notes(zh: notesList, en: notesList)
+        )
     }
     func present() {
         if windowController == nil { windowController = UpdateWindowController(model: self) }
@@ -90,38 +142,11 @@ final class UpdateManager: ObservableObject {
     func install() {
         #if !DEBUG
         guard let manifest, !state.busy, !snapshot else { return }
-        readyToRelaunch = false
-        setState(.downloading(0))
-        let current = Self.current, application = Bundle.main.bundleURL
-        Task { @MainActor in
-            var archive: URL?
-            defer { if let archive { try? FileManager.default.removeItem(at: archive.deletingLastPathComponent()) } }
-            do {
-                let client = UpdateClient(version: current.version.text)
-                let downloaded = try await client.download(manifest) { [weak self] fraction in
-                    DispatchQueue.main.async {
-                        if case .downloading = self?.state { self?.setState(.downloading(fraction)) }
-                    }
-                }
-                archive = downloaded; setState(.installing)
-                let installation = try await Task.detached(priority: .utility) {
-                    try UpdateInstaller(application: application, current: current).install(archive: downloaded, manifest: manifest)
-                }.value
-                // NSApplication.terminate can exit without unwinding the async task.
-                try? FileManager.default.removeItem(at: downloaded.deletingLastPathComponent())
-                archive = nil
-                do { try UpdateRelauncher().startWaiting(for: ProcessInfo.processInfo.processIdentifier, installation: installation) }
-                catch {
-                    try UpdateInstaller(application: application, current: current).rollback(installation)
-                    throw UpdateFailure.other
-                }
-                readyToRelaunch = true
-                NSApp.terminate(nil)
-            } catch { setState(.failed((error as? UpdateFailure) ?? .other)) }
-        }
+        NSWorkspace.shared.open(manifest.url)
+        dismiss()
         #endif
     }
-    func openWebsite() { NSWorkspace.shared.open(URL(string: "https://find.oiloil.org")!) }
+    func openWebsite() { NSWorkspace.shared.open(Self.releasesPageURL) }
     func reportLaunchFailure(_ failure: UpdateFailure) { setState(.failed(failure)); present() }
     private func setState(_ value: UpdateState) { state = value; onChange?() }
     var menuTitle: String {

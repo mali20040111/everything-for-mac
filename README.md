@@ -58,7 +58,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 - **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filter names, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
 - **Inline Ghost Autocomplete**: Suggests completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
 - **Everything-Style Extended Syntax**: Supports category shorthands (`music:`, `audio:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`, `dir:`, with optional inline keywords like `music:bach` or `video:demo`) alongside `file:`, `folder:`, `ext:`, `noext:`, `kind:`, `depth:`, `len:`, `parent:`, `ww:`/`wholeword:`, `wfn:`/`wholefilename:`, inclusive `size:>=`/`<=`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
-- **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (Newest / Oldest)`, or `Size (Largest / Smallest)` with a live direction indicator — works on both empty and filtered queries.
+- **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (New → Old / Old → New)`, or `Size (Large → Small / Small → Large)` with a live direction indicator — works on both empty and filtered queries.
 
 ### 3. Built-in Hybrid Preview Pane & Developer Workflow
 - **Lazy Hybrid Preview Pane (`⌘P`)**: Instantiated on first use; previews images (with dimensions), PDFs (page count & render), syntax-highlighted code/Markdown/JSON/YAML, folders, ZIP/TAR archives, Quick Look thumbnails, and AI conversation transcripts.
@@ -68,7 +68,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 
 ### 4. Local AI Conversation Search Across 7 Platforms
 - **Supported Platforms**: **Claude Code** (CLI & Desktop), **Codex**, **WorkBuddy**, **Antigravity**, **DeepSeek Harness**, **Cursor**, and **OpenCode**.
-- **Clean Platform Browsing View**: Empty query in the AI Topics tab displays a tidy per-platform list — single-click, double-click, `↵`, or `→` to browse a platform's conversations (`←` / `Esc` to go back); type immediately for instant cross-platform full-text search.
+- **Two-Level Platform → Project Browsing**: Empty query in the AI Topics tab groups conversations by installed platform, and entering a platform neatly groups them by project folder (plus a `General` folder for unassigned chats) — single-click, double-click, `↵`, or `→` to drill in (`←` / `Esc` to step back); type immediately for instant scoped or cross-platform full-text search.
 - **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
 - **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
 

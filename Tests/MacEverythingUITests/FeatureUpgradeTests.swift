@@ -153,28 +153,62 @@ final class FeatureUpgradeTests: XCTestCase {
             let indexURL = root.appendingPathComponent("topics.sqlite")
             let index = try AITopicIndex(url: indexURL)
             try index.upsert(
-                AITopic(id: "c1", provider: .codex, title: "Codex Thread", project: "/tmp/p", modified: 1_770_000_000, transcript: "/tmp/c1.jsonl")
+                AITopic(id: "c1", provider: .codex, title: "Codex Thread", project: "/tmp/alpha", modified: 1_770_000_000, transcript: "/tmp/c1.jsonl")
+            )
+            try index.upsert(
+                AITopic(id: "c2", provider: .codex, title: "Other Project Thread", project: "/tmp/beta", modified: 1_770_000_100, transcript: "/tmp/c2.jsonl")
+            )
+            try index.upsert(
+                AITopic(id: "c3", provider: .codex, title: "Standalone Chat", project: "", modified: 1_770_000_050, transcript: "/tmp/c3.jsonl")
+            )
+            try index.upsert(
+                AITopic(id: "cl1", provider: .claude, title: "Flat Chat", project: "", modified: 1_770_000_200, transcript: "/tmp/cl1.jsonl")
             )
             let suite = "maceverything-groups-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
-            let manager = AITopicManager(defaults: defaults, url: indexURL, detectProviders: { [.codex] })
+            let manager = AITopicManager(defaults: defaults, url: indexURL, detectProviders: { [.codex, .claude] })
             let provider = AITopicSearchProvider(manager: manager)
 
+            // Level 0: platform list
             let rootItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
-            XCTAssertEqual(rootItems.count, 1)
-            XCTAssertTrue(rootItems[0].isFolder)
-            XCTAssertEqual(rootItems[0].folderScope, "codex")
+            XCTAssertEqual(rootItems.count, 2)
+            XCTAssertTrue(rootItems.allSatisfy(\.isFolder))
             XCTAssertFalse(rootItems[0].location.contains("文件夹"))
 
+            // Level 1: entering Codex shows project folders (beta, alpha, then General)
             XCTAssertTrue(provider.enterFolder("codex"))
+            XCTAssertNil(provider.activeFolderParentTitle)
             XCTAssertEqual(provider.activeFolderTitle, "Codex")
-            let insideItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
-            XCTAssertEqual(insideItems.map(\.title), ["Codex Thread"])
-            XCTAssertFalse(insideItems[0].isFolder)
+            let projectFolders = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
+            XCTAssertEqual(projectFolders.count, 3)
+            XCTAssertTrue(projectFolders.allSatisfy(\.isFolder))
+            XCTAssertEqual(projectFolders.map(\.folderScope), ["project:/tmp/beta", "project:/tmp/alpha", "project:"])
+            XCTAssertEqual(projectFolders[0].title, "beta")
+            XCTAssertEqual(projectFolders[1].title, "alpha")
 
+            // Level 2: entering a project folder shows only its conversations
+            XCTAssertTrue(provider.enterFolder("project:/tmp/alpha"))
+            XCTAssertEqual(provider.activeFolderParentTitle, "Codex")
+            XCTAssertEqual(provider.activeFolderTitle, "alpha")
+            let alphaItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
+            XCTAssertEqual(alphaItems.map(\.title), ["Codex Thread"])
+            XCTAssertFalse(alphaItems[0].isFolder)
+
+            // Step back one level -> back to Codex project folders
+            XCTAssertTrue(provider.exitFolder())
+            XCTAssertNil(provider.activeFolderParentTitle)
+            XCTAssertEqual(provider.activeFolderTitle, "Codex")
+
+            // Step back again -> back to AI Topics root
             XCTAssertTrue(provider.exitFolder())
             XCTAssertNil(provider.activeFolderTitle)
+
+            // Platform without named projects skips empty project folder and shows topics directly
+            XCTAssertTrue(provider.enterFolder("claude"))
+            let flatItems = try provider.prepareSearch(Query.parse(""), isAdditionalTabOnly: true, isCancelled: { false })()
+            XCTAssertEqual(flatItems.map(\.title), ["Flat Chat"])
+            XCTAssertFalse(flatItems[0].isFolder)
         }
     }
 

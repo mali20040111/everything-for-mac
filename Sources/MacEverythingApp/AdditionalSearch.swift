@@ -51,6 +51,7 @@ public protocol AdditionalSearchProvider: AnyObject {
     var title: String { get }
     var placeholder: String { get }
     var status: String? { get }
+    var activeFolderParentTitle: String? { get }
     var activeFolderTitle: String? { get }
     var activeFolderIcon: NSImage? { get }
     var onChange: (() -> Void)? { get set }
@@ -69,6 +70,7 @@ public protocol AdditionalSearchProvider: AnyObject {
 public extension AdditionalSearchProvider {
     var placeholder: String { title }
     var status: String? { nil }
+    var activeFolderParentTitle: String? { nil }
     var activeFolderTitle: String? { nil }
     var activeFolderIcon: NSImage? { nil }
     var onStatusChange: (() -> Void)? { get { nil } set { } }

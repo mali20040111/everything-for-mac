@@ -132,7 +132,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private func refreshAdditionalFilter() {
         guard isViewLoaded else { return }
         if !filters.additionalSelected {
-            _ = additionalSearchProvider?.exitFolder()
+            while additionalSearchProvider?.exitFolder() == true {}
         }
         filters.additionalTitle = additionalSearchProvider?.isEnabled == true ? additionalSearchProvider?.title : nil
         searchField.placeholder = filters.additionalSelected ? additionalSearchProvider?.placeholder : nil
@@ -141,7 +141,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private func refreshTopicFolderBar() {
         guard isViewLoaded else { return }
         if filters.additionalSelected, let provider = additionalSearchProvider, let folderTitle = provider.activeFolderTitle {
-            topicFolderBar.configure(rootTitle: provider.title, folderTitle: folderTitle, icon: provider.activeFolderIcon)
+            topicFolderBar.configure(rootTitle: provider.activeFolderParentTitle ?? provider.title, folderTitle: folderTitle, icon: provider.activeFolderIcon)
             topicFolderBar.isHidden = syntaxVisible
         } else {
             topicFolderBar.isHidden = true

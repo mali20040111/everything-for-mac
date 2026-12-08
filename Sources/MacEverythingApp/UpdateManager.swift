@@ -13,8 +13,8 @@ enum UpdateState: Equatable {
 
 final class UpdateManager: ObservableObject {
     static let shared = UpdateManager()
-    static let releasesPageURL = URL(string: "https://github.com/mali20040111/mac-everything/releases/latest")!
-    static let releasesAPIURL = URL(string: "https://api.github.com/repos/mali20040111/mac-everything/releases/latest")!
+    static let releasesPageURL = URL(string: "https://github.com/mali20040111/everything-for-mac/releases/latest")!
+    static let releasesAPIURL = URL(string: "https://api.github.com/repos/mali20040111/everything-for-mac/releases/latest")!
     static var current: UpdateVersion {
         UpdateVersion(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0",
                       build: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "7") ?? 7)

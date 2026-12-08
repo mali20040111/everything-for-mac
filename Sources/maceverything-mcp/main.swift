@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// Mac Everything MCP Server — lightweight stdio JSON-RPC 2.0 proxy forwarding to Mac Everything.app
+/// Everything MCP Server — lightweight stdio JSON-RPC 2.0 proxy forwarding to Everything.app
 /// over an owner-only (0600) Unix Domain Socket.
 private let protocolVersion = "2025-03-26"
 private let serverName = "maceverything-mcp"
@@ -50,7 +50,7 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
     }
     guard connected == 0 else {
         return .failure(NSError(domain: "maceverything-mcp", code: Int(errno), userInfo: [
-            NSLocalizedDescriptionKey: "Cannot connect to Mac Everything.app (\(socketPath)). Make sure Mac Everything is running and Local MCP Service is enabled in Settings."
+            NSLocalizedDescriptionKey: "Cannot connect to Everything.app (\(socketPath)). Make sure Everything is running and Local MCP Service is enabled in Settings."
         ]))
     }
 
@@ -86,7 +86,7 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
     }
     if let nl = responseData.firstIndex(of: 10) { responseData = responseData[..<nl] }
     guard let parsed = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-        return .failure(NSError(domain: "maceverything-mcp", code: 4, userInfo: [NSLocalizedDescriptionKey: "Invalid response from Mac Everything.app"]))
+        return .failure(NSError(domain: "maceverything-mcp", code: 4, userInfo: [NSLocalizedDescriptionKey: "Invalid response from Everything.app"]))
     }
     if parsed["ok"] as? Bool == true, let result = parsed["result"] as? [String: Any] {
         return .success(result)
@@ -98,11 +98,11 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
 private let toolDefinitions: [[String: Any]] = [
     [
         "name": "search_files",
-        "description": "Search indexed files and folders across the Mac in milliseconds using Mac Everything query syntax (supports ext:, kind:, size:, dm:, path:, parent:, depth:, len:, ww:, wfn:, case:, regex:, glob *, !exclude, | OR, and Pinyin).",
+        "description": "Search indexed files and folders across the Mac in milliseconds using Everything query syntax (supports ext:, kind:, music:, video:, application:, size:, dm:, path:, parent:, depth:, len:, ww:, wfn:, case:, regex:, glob *, !exclude, | OR, and Pinyin).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "query": ["type": "string", "description": "Mac Everything search query string"],
+                "query": ["type": "string", "description": "Everything search query string"],
                 "kind": ["type": "string", "description": "Optional kind filter: folder, app, doc, image, video, audio, code, archive"],
                 "sort": ["type": "string", "description": "Optional sort order: relevance (default), modified, size, name"],
                 "limit": ["type": "integer", "description": "Maximum number of results to return (default 50, max 200)"]
@@ -112,7 +112,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "recent_files",
-        "description": "List the most recently modified files indexed by Mac Everything.",
+        "description": "List the most recently modified files indexed by Everything.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -123,7 +123,7 @@ private let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "index_status",
-        "description": "Get Mac Everything index statistics: indexed file counts, online volumes, and installed local AI topic providers.",
+        "description": "Get Everything index statistics: indexed file counts, online volumes, and installed local AI topic providers.",
         "inputSchema": [
             "type": "object",
             "properties": [:]

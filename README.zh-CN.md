@@ -1,12 +1,12 @@
 <div align="center">
 
-# Mac Everything
+# Everything
 
 **面向 Apple Silicon 的亚毫秒级 macOS 原生文件与本地 AI 对话搜索工具。**  
 *不依赖 Spotlight · 仅 ~47 字节/条目内存 · 内置预览窗格、Everything 扩展语法、7 大 AI 平台与本地 MCP Server。*
 
 <p>
-  <a href="https://github.com/mali20040111/mac-everything/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/内存占用-~47%20B%2F条目-059669?style=flat-square" alt="~47 字节/条目内存">
   <img src="https://img.shields.io/badge/MCP-内置本地服务-7c3aed?style=flat-square" alt="内置本地 MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/mac-everything/releases/latest"><b>下载 v1.0.0</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.0</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-zh-dark.png">
-  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Mac Everything 搜索面板：实时语法高亮、极速搜索结果与右侧内置混合预览窗格">
+  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Everything 搜索面板：实时语法高亮、极速搜索结果与右侧内置混合预览窗格">
 </picture>
 
 </div>
@@ -40,7 +40,7 @@
 
 ## 项目简介
 
-**Mac Everything** 为 Apple 芯片 Mac 带来媲美 Windows Everything 的击键即现文件检索体验，并深度融合现代开发者与本地 AI Agent 工作流。
+**Everything** 为 Apple 芯片 Mac 带来媲美 Windows Everything 的击键即现文件检索体验，并深度融合现代开发者与本地 AI Agent 工作流。
 
 无需 Spotlight 索引——它通过 `getattrlistbulk` 直接扫描磁盘，将百万级文件名压入极致紧凑的 **SoA（Structure-of-Arrays）** 内存结构（**~47 字节/条目**，36 万文件仅占 ~17 MB），依托 **FSEvents** 毫秒级同步磁盘变动，支持右侧实时预览代码/图片/PDF/AI 对话，并内置 **本地 MCP Server** 让外部 AI 编程助手直接秒查你的本地文件与历史对话。
 
@@ -75,7 +75,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/ai-topics-zh-dark.png">
-    <img src="./assets/readme/ai-topics-zh-light.png" width="100%" alt="Mac Everything 本地 AI 话题视图：按平台分组浏览历史对话并实时预览内容">
+    <img src="./assets/readme/ai-topics-zh-light.png" width="100%" alt="Everything 本地 AI 话题视图：按平台分组浏览历史对话并实时预览内容">
   </picture>
 </p>
 
@@ -90,7 +90,7 @@
 测试平台：**Apple M4（10 核）**，`maceverything-cli` Release 构建，基于本机真实索引（~359K 条目，常驻数组内存仅 **~47.3 字节/条目**，约 17 MB）：
 
 ### 热查询性能 — 单盘（~344K 条目）与多盘（234 万条目）
-| 测试项 | 优化前基线（中位数 / p95） | **Mac Everything**（中位数 / p95） | 提速 |
+| 测试项 | 优化前基线（中位数 / p95） | **Everything**（中位数 / p95） | 提速 |
 | --- | ---: | ---: | ---: |
 | `buildHash`（哈希表构建） | 53.59 ms | **7.45 ms** | **7.2×** |
 | `a`（18 万命中） | 13.43 / 19.99 ms | **1.32 / 1.59 ms** | **10.2×** |
@@ -102,7 +102,7 @@
 | 多盘 `kind:image`（234 万条目） | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
 
 ### 冷启动首次搜索（~359K 真实条目，每次独立新进程）
-| 测试项 | 优化前 P50 | **Mac Everything** P50 | 提速 |
+| 测试项 | 优化前 P50 | **Everything** P50 | 提速 |
 | --- | ---: | ---: | ---: |
 | 首次搜索 `wd` | 232.54 ms | **8.22 ms** | **28.3×** |
 | 首次搜索 `file:wd` | 232.97 ms | **8.69 ms** | **26.8×** |
@@ -168,7 +168,7 @@
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest) 下载 **`Mac-Everything-v1.0.0-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.0-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Everything.app"
@@ -179,8 +179,8 @@
 需要 **macOS 14+**、**Apple Silicon（M 系列芯片）** 以及 **Xcode Command Line Tools**（仅运行 `swift test` 时需要完整 Xcode）：
 
 ```sh
-git clone https://github.com/mali20040111/mac-everything.git
-cd mac-everything
+git clone https://github.com/mali20040111/everything-for-mac.git
+cd everything-for-mac
 scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.app 并自动清理 build/
 ```
 
@@ -212,9 +212,9 @@ scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.
 
 ## 参考项目、核心优势与致谢
 
-**Mac Everything** 深度吸收了**两个优秀开源项目**的设计精华，在极致轻量的底层架构上融合了现代开发者与 AI Agent 所需的高阶能力，并刻意规避了高内存膨胀方案：
+**Everything** 深度吸收了**两个优秀开源项目**的设计精华，在极致轻量的底层架构上融合了现代开发者与 AI Agent 所需的高阶能力，并刻意规避了高内存膨胀方案：
 
-| 参考仓库 | 借鉴与吸收的设计 | Mac Everything 的进一步超越与优势 |
+| 参考仓库 | 借鉴与吸收的设计 | Everything 的进一步超越与优势 |
 | --- | --- | --- |
 | [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)<br>原作者 Lin Zhihuang（MIT） | 超紧凑 ~47 B/条目 SoA 索引、`getattrlistbulk` 批量扫描、APFS 双设备与 FSEvents 实时同步、原生 AppKit 轻量底座 | **热查询提速 2×–14×**（64B NEON + C 层融合打分 + O(N) 桶排序 + SWAR/SplitMix64 哈希）、**冷启动拼音首查提速 25×–28×**（编译期 20,992 汉字表）、显式正/倒序排序（空搜索框同样生效）、懒加载右侧预览窗格（`⌘P`）、Frecency 常用度置顶、`⌘T`/`⌘E`/`⌘D` 快捷动作、新增 4 个 AI 平台（Antigravity/Harness/Cursor/OpenCode）及 Codex/Antigravity 关键 Bug 修复 |
 | [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | `depth:`/`len:`/`parent:`/`ww:`/`wfn:` 扩展过滤语法、实时语法高亮与 Ghost 补全、`F_NOCACHE` 落盘、`__builtin_prefetch` 预取、Unix Socket IPC + 本地 MCP Server | **拒绝引入 GB 级内存 Trigram 倒排索引**，坚持 **~47 B/条目**（36 万文件仅 ~17 MB）；坚持**单文件原子持久化**（`UUID` + `O_EXCL` + 向量化校验）而非复杂多文件 WAL；内置 MCP 除文件搜索外还原生支持 **AI 话题检索/阅读**与**设置页一键客户端配置** |

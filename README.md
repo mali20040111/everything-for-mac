@@ -1,12 +1,12 @@
 <div align="center">
 
-# Mac Everything
+# Everything
 
 **Sub-millisecond native macOS file & local AI conversation search for Apple Silicon.**  
 *Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/mac-everything/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/mac-everything/releases/latest"><b>Download v1.0.0</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.0</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="Mac Everything search panel with real-time syntax highlighting, live results, and built-in Preview Pane">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Everything search panel with real-time syntax highlighting, live results, and built-in Preview Pane">
 </picture>
 
 </div>
@@ -40,7 +40,7 @@
 
 ## Overview
 
-**Mac Everything** brings Windows Everything's instant, keystroke-by-keystroke file search to Apple Silicon Macs — and extends it for modern developer & AI workflows.
+**Everything** brings Windows Everything's instant, keystroke-by-keystroke file search to Apple Silicon Macs — and extends it for modern developer & AI workflows.
 
 Instead of relying on Spotlight, it scans your disks directly with `getattrlistbulk`, stores filenames in a tightly packed **Structure-of-Arrays (SoA)** index (**~47 bytes/entry**, ~17 MB for 360K files), tracks live changes via **FSEvents**, previews files and AI conversations side by side, and exposes your local index safely to coding agents via a **built-in MCP server**.
 
@@ -75,7 +75,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/ai-topics-en-dark.png">
-    <img src="./assets/readme/ai-topics-en-light.png" width="100%" alt="Mac Everything AI Topics view browsing local conversations across platforms with live Preview Pane">
+    <img src="./assets/readme/ai-topics-en-light.png" width="100%" alt="Everything AI Topics view browsing local conversations across platforms with live Preview Pane">
   </picture>
 </p>
 
@@ -90,7 +90,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on a real macOS index (~359K entries; memory stays **~47.3 bytes/entry**, ~17 MB array footprint):
 
 ### Hot Search — Single Volume (~344K entries) & Multi-Volume (2.34M entries)
-| Workload | Baseline (median / p95) | **Mac Everything** (median / p95) | Speedup |
+| Workload | Baseline (median / p95) | **Everything** (median / p95) | Speedup |
 | --- | ---: | ---: | ---: |
 | `buildHash` (hash table build) | 53.59 ms | **7.45 ms** | **7.2×** |
 | `a` (180K hits) | 13.43 / 19.99 ms | **1.32 / 1.59 ms** | **10.2×** |
@@ -102,7 +102,7 @@ Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on
 | Multi-vol `kind:image` (2.34M entries) | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
 
 ### Cold-Start First Search (~359K real entries, fresh process per run)
-| Workload | Before Cold-Load Opt (P50) | **Mac Everything** (P50) | Speedup |
+| Workload | Before Cold-Load Opt (P50) | **Everything** (P50) | Speedup |
 | --- | ---: | ---: | ---: |
 | First search `wd` | 232.54 ms | **8.22 ms** | **28.3×** |
 | First search `file:wd` | 232.97 ms | **8.69 ms** | **26.8×** |
@@ -168,7 +168,7 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Mac-Everything-v1.0.0-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/mac-everything/releases/latest).
+1. Download **`Everything-v1.0.0-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"
@@ -179,8 +179,8 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 Requires **macOS 14+**, **Apple Silicon**, and **Xcode Command Line Tools** (full Xcode is only required for `swift test`):
 
 ```sh
-git clone https://github.com/mali20040111/mac-everything.git
-cd mac-everything
+git clone https://github.com/mali20040111/everything-for-mac.git
+cd everything-for-mac
 scripts/install.sh     # builds Release, installs /Applications/Everything.app, and cleans build/
 ```
 
@@ -212,9 +212,9 @@ Deep-dive docs: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TO
 
 ## Design Inspirations, Advantages & Acknowledgments
 
-Mac Everything stands on the shoulders of **two remarkable open-source projects**, combining the ultra-compact native architecture of the first with the power-user & AI-agent workflow ideas of the second — while avoiding heavy memory bloat:
+Everything stands on the shoulders of **two remarkable open-source projects**, combining the ultra-compact native architecture of the first with the power-user & AI-agent workflow ideas of the second — while avoiding heavy memory bloat:
 
-| Reference Project | What Inspired Us | How Mac Everything Goes Further |
+| Reference Project | What Inspired Us | How Everything Goes Further |
 | --- | --- | --- |
 | [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)<br>by Lin Zhihuang (MIT) | Compact ~47 B/entry SoA index, `getattrlistbulk` scanning, APFS dual-device & FSEvents live syncing, native AppKit foundation | **2×–14× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **25×–28× faster** cold Pinyin first-search (compiled 20,992-Han table), explicit Asc/Desc sorting (including empty query), lazy Preview Pane (`⌘P`), Frecency ranking, `⌘T`/`⌘E`/`⌘D` actions, 4 more AI platforms (Antigravity, Harness, Cursor, OpenCode), and Codex/Antigravity reliability fixes |
 | [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | Everything-style filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), live syntax highlighting + Ghost autocomplete, `F_NOCACHE` persistence, `__builtin_prefetch`, Unix Socket IPC + local MCP Server | Preserves **~47 B/entry RAM** (~17 MB for 360K files) instead of GB-scale in-memory Trigram inverted indices; preserves **single-file atomic persistence** (`UUID` + `O_EXCL` + vectorized integrity check) instead of multi-file WAL; extends MCP with **AI conversation search/read tools** and **one-click Settings client configuration** |

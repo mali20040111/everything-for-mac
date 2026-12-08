@@ -172,4 +172,49 @@ final class FeatureUpgradeTests: XCTestCase {
             XCTAssertNil(provider.activeFolderTitle)
         }
     }
+
+    func testAntigravityImporterSkipsSubagentTranscripts() throws {
+        try withTempDir { root in
+            let agyRoot = root.appendingPathComponent("antigravity")
+            try FileManager.default.createDirectory(at: agyRoot, withIntermediateDirectories: true)
+
+            let topID = UUID().uuidString.lowercased()
+            let subID = UUID().uuidString.lowercased()
+            let orphanSubID = UUID().uuidString.lowercased()
+
+            let sql = try AITopicSQL(agyRoot.appendingPathComponent("conversation_summaries.db"))
+            try sql.run("""
+            CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT,
+                preview TEXT,
+                last_modified_time TEXT,
+                workspace_uris TEXT,
+                parent_conversation_id TEXT,
+                nesting_depth INTEGER
+            );
+            INSERT INTO conversation_summaries VALUES ('\(topID)', 'Real User Conversation', 'hello', '1770000000', '["file:///Users/test/app"]', '', 0);
+            INSERT INTO conversation_summaries VALUES ('\(subID)', '', '', '1770000001', '[]', '\(topID)', 1);
+            """)
+
+            func writeTranscript(_ id: String, line: String) throws {
+                let dir = agyRoot.appendingPathComponent("brain/\(id)/.system_generated/logs")
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try Data((line + "\n").utf8).write(to: dir.appendingPathComponent("transcript.jsonl"))
+            }
+            try writeTranscript(topID, line: "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"hello world\"}")
+            try writeTranscript(subID, line: "{\"step_index\":0,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"internal task\"}")
+            try writeTranscript(orphanSubID, line: "{\"step_index\":0,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"orphan subagent\"}")
+
+            let indexURL = root.appendingPathComponent("topics.sqlite")
+            let index = try AITopicIndex(url: indexURL)
+            let locations = AITopicLocations(home: root, antigravity: agyRoot)
+            let indexer = AITopicIndexer(index: index, locations: locations)
+            try indexer.refresh(providers: [.antigravity])
+
+            let topics = try index.search("", providers: [.antigravity]).topics
+            XCTAssertEqual(topics.map(\.id), [topID])
+            XCTAssertEqual(topics.map(\.title), ["Real User Conversation"])
+        }
+    }
 }

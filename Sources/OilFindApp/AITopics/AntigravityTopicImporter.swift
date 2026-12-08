@@ -21,10 +21,11 @@ final class AntigravityTopicImporter {
         }
 
         var byID: [String: AITopic] = [:]
+        var excludedSubagents = Set<String>()
         let summariesDB = root.appendingPathComponent("conversation_summaries.db")
         if files.fileExists(atPath: summariesDB.path) {
             do {
-                try loadSummariesDB(summariesDB, into: &byID)
+                try loadSummariesDB(summariesDB, into: &byID, excludedSubagents: &excludedSubagents)
             } catch is CancellationError { throw CancellationError() }
             catch { complete = false }
         }
@@ -53,13 +54,14 @@ final class AntigravityTopicImporter {
                     try checkpoint()
                     guard AITopicTranscript.isDirectory(dir) else { continue }
                     let id = dir.lastPathComponent
-                    guard UUID(uuidString: id) != nil else { continue }
+                    guard UUID(uuidString: id) != nil, !excludedSubagents.contains(id) else { continue }
                     let log = dir.appendingPathComponent(".system_generated/logs/transcript.jsonl")
                     if files.fileExists(atPath: log.path) {
-                        transcriptMap[id] = log
                         if byID[id] == nil {
+                            if Self.looksLikeSubagentTranscript(log) { continue }
                             byID[id] = AITopic(id: id, provider: .antigravity, title: "", project: "", modified: AITopicTranscript.modified(log), transcript: log.path)
                         }
+                        transcriptMap[id] = log
                     }
                 }
             } catch is CancellationError { throw CancellationError() }
@@ -85,7 +87,7 @@ final class AntigravityTopicImporter {
         }
     }
 
-    private func loadSummariesDB(_ url: URL, into byID: inout [String: AITopic]) throws {
+    private func loadSummariesDB(_ url: URL, into byID: inout [String: AITopic], excludedSubagents: inout Set<String>) throws {
         // Antigravity may hold an active WAL lock; immutable read-only URI avoids lock contention.
         let sql: AITopicSQL
         if let direct = try? AITopicSQL(url, readOnly: true), (try? direct.tables().contains("conversation_summaries")) == true {
@@ -117,8 +119,11 @@ final class AntigravityTopicImporter {
             guard !id.isEmpty else { continue }
             let parentID = stmt.text(5)
             let depth = stmt.int(6)
-            // Skip nested subagent conversations.
-            if !parentID.isEmpty || depth > 0 { continue }
+            // Skip nested subagent conversations and remember their IDs so brain/ scanning won't resurrect them.
+            if !parentID.isEmpty || depth > 0 {
+                excludedSubagents.insert(id)
+                continue
+            }
             let title = AITopicTranscript.snippet(stmt.text(1), limit: 120)
             let preview = AITopicTranscript.snippet(stmt.text(2), limit: 220)
             let modified = AITopicTranscript.parseTimestamp(stmt.text(3), allowNumericString: true) ?? 0
@@ -183,6 +188,17 @@ final class AntigravityTopicImporter {
         try index.message(topic.key, key: "file:\(offset)", body: content)
         if topic.title.isEmpty && type == "USER_INPUT" { topic.title = AITopicTranscript.snippet(content, limit: 120) }
         if topic.excerpt.isEmpty { topic.excerpt = AITopicTranscript.snippet(content, limit: 220) }
+    }
+
+    private static func looksLikeSubagentTranscript(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 4096), !head.isEmpty else { return false }
+        let firstLine = head.firstIndex(of: 10).map { head[..<$0] } ?? head[...]
+        guard let object = try? JSONSerialization.jsonObject(with: Data(firstLine)) as? [String: Any] else { return false }
+        if (object["type"] as? String) == "SYSTEM_MESSAGE" { return true }
+        if let source = object["source"] as? String, source.hasPrefix("SYSTEM") { return true }
+        return false
     }
 
     private static func extractWorkspacePath(_ json: String) -> String {

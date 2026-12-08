@@ -11,6 +11,7 @@ case "${1:-}" in
 esac
 swift build -c "$CONFIGURATION"
 BINARY_DIR="$(swift build -c "$CONFIGURATION" --show-bin-path)"
+rm -rf "$APP_PATH"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$BINARY_DIR/OilFind" "$APP_PATH/Contents/MacOS/OilFind"
 if [[ -f "$BINARY_DIR/oilfind-mcp" ]]; then

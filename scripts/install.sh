@@ -26,6 +26,7 @@ rm -rf "/Applications/Sift.app" "$HOME/Library/Application Support/Sift" "$HOME/
 if defaults read com.oiloil.sift >/dev/null 2>&1; then
     defaults delete com.oiloil.sift
 fi
+rm -rf "/Applications/Oil Find.app"
 ditto "$PROJECT_DIR/build/Oil Find.app" "/Applications/Oil Find.app"
 LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 if [[ -x "$LSREG" ]]; then

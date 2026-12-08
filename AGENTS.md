@@ -1,24 +1,26 @@
 # Oil Find（个人优化分支 `custom/optimize`）
 
-macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。核心架构与索引不变量见 `docs/ARCHITECTURE.md` 与 `docs/AI_TOPICS.md`。
+macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。核心架构、AI 话题与冷启动实测见 `docs/ARCHITECTURE.md`、`docs/AI_TOPICS.md` 与 `docs/LOAD_PERFORMANCE.md`。
 
 ## 目录
 
-- `Sources/COilFind/`：C 层 ARM64 NEON 64B 展开搜索、融合扫描打分、目录批量读取（`getattrlistbulk`）、SWAR+SplitMix64 哈希表、Bloom 过滤与名称自然排序比较。
-- `Sources/OilFindCore/`：扫描、SoA 索引、查询解析、多核搜索（O(N) 相关度桶排序 + `ScratchPool` 复用）、FSEvents 实时更新、持久化、`FrecencyStore` 常用度加权与更新模块。
-- `Sources/OilFindApp/`：AppKit 面板、结果列表、右侧混合预览窗格（`PreviewPane`）、快捷开发者动作（`DeveloperActions`）、收藏查询（`SavedSearches`）、外置磁盘目录、SwiftUI 设置；双语界面文案集中在 `L10n.swift`。
-- `Sources/OilFindApp/AITopics/`：本地 AI 对话索引与搜索（Claude、Codex、WorkBuddy、Antigravity、DeepSeek Harness 导入器与 SQLite 压缩索引）。
+- `Sources/COilFind/`：C 层 ARM64 NEON 64B 展开搜索、融合扫描打分、整词匹配、软件预取、目录批量读取（`getattrlistbulk`）、SWAR+SplitMix64 哈希表、Bloom 过滤、向量化索引校验与名称自然排序比较。
+- `Sources/OilFindCore/`：扫描、SoA 索引、编译期静态拼音表（`PinyinTable.swift`）、查询解析（含 `depth:`/`len:`/`parent:`/`ww:`/`wfn:`）、多核搜索（O(N) 相关度桶排序 + `ScratchPool` 复用）、FSEvents 实时更新、`F_NOCACHE` 持久化、`FrecencyStore` 常用度加权与更新模块。
+- `Sources/OilFindApp/`：AppKit 面板、搜索栏语法高亮与 Ghost 补全（`SearchField`）、结果列表、懒加载右侧混合预览窗格（`PreviewPane`）、本地 Unix Socket IPC（`LocalIPCServer`）、MCP 客户端配置（`MCPConfigManager`）、快捷开发者动作（`DeveloperActions`）、收藏查询（`SavedSearches`）、外置磁盘目录、SwiftUI 设置；双语界面文案集中在 `L10n.swift`。
+- `Sources/OilFindApp/AITopics/`：本地 AI 对话索引、平台分组视图与搜索（Claude、Codex、WorkBuddy、Antigravity、DeepSeek Harness、Cursor、OpenCode 导入器与 SQLite 压缩索引）。
 - `Sources/OilFind/main.swift`：可执行应用入口（本分支禁用了官方自动更新检查，避免覆盖本地魔改）。
+- `Sources/oilfind-mcp/`：零依赖独立 MCP stdio 代理二进制（随 `Oil Find.app` 打包签名）。
 - `Sources/oilfind-cli/`：命令行扫描、单盘/多盘性能基准与查询验证工具。
-- `Tests/`：核心引擎、应用界面与 Python 脚本测试。
-- `Resources/`、`scripts/`：应用元数据、图标、构建、签名与安装脚本。
+- `Tests/`：核心引擎、应用界面与 Python 脚本测试（含 `benchmark_cold_load.py`）。
+- `Resources/`、`scripts/`：应用元数据、图标、拼音表生成、构建、签名与安装脚本。
 
-## 构建、基准与安装
+## 构建、测试、基准与安装
 
-本机仅安装 `/Library/Developer/CommandLineTools`（未安装完整 Xcode.app，缺少 `XCTest` 模块），因此本机无法直接运行 `swift test`；修改后使用 Release 编译、调试隔离校验、脚本测试与 `oilfind-cli` 基准做回归验证：
+本机已安装 Xcode，可直接运行全量 XCTest、Python 脚本测试、调试隔离校验与 Release 覆盖安装：
 
 ```sh
-swift build -c release
+swift test
+OILFIND_FREE=1 swift test
 scripts/build-app.sh --debug          # 含 test_debug_launch.py 隔离快照校验
 python3 Tests/Scripts/test_open_core.py
 python3 Tests/Scripts/test_uninstall.py
@@ -31,13 +33,6 @@ scripts/install.sh                    # 编译 release、覆盖安装 /Applicati
 .build/release/oilfind-cli stats --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
 .build/release/oilfind-cli bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
 .build/release/oilfind-cli multi-bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
-```
-
-在装有 Xcode 的环境或 CI 中可补跑全量单测：
-
-```sh
-swift test
-OILFIND_FREE=1 swift test
 ```
 
 ## 约定

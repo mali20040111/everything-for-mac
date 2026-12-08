@@ -1,6 +1,6 @@
-# Oil Find Turbo（独立维护版，默认分支 `main`）
+# Mac Everything (`Oil Find Turbo`)
 
-macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。基于 `oil-oil/oil-find`（MIT）演进，并参考 `joshua-wu/MacEverything` 的扩展过滤、搜索高亮/补全与本地 MCP 架构。核心架构、AI 话题与冷启动实测见 `docs/ARCHITECTURE.md`、`docs/AI_TOPICS.md` 与 `docs/LOAD_PERFORMANCE.md`。
+macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索面板），部署目标 macOS 14，面向 Apple 芯片。基于 `oil-oil/oil-find`（MIT）演进，并借鉴 `joshua-wu/MacEverything` 的扩展过滤、搜索高亮/补全与本地 MCP 架构。核心架构、AI 话题与冷启动实测见 `docs/ARCHITECTURE.md`、`docs/AI_TOPICS.md` 与 `docs/LOAD_PERFORMANCE.md`。
 
 ## 目录
 
@@ -8,7 +8,7 @@ macOS 原生文件与本地 AI 话题搜索工具（按 `⇧⌘F` 唤起搜索�
 - `Sources/OilFindCore/`：扫描、SoA 索引、编译期静态拼音表（`PinyinTable.swift`）、查询解析（含 `depth:`/`len:`/`parent:`/`ww:`/`wfn:`）、多核搜索（O(N) 相关度桶排序 + `ScratchPool` 复用）、FSEvents 实时更新、`F_NOCACHE` 持久化、`FrecencyStore` 常用度加权与更新模块。
 - `Sources/OilFindApp/`：AppKit 面板、搜索栏语法高亮与 Ghost 补全（`SearchField`）、结果列表、懒加载右侧混合预览窗格（`PreviewPane`）、本地 Unix Socket IPC（`LocalIPCServer`）、MCP 客户端配置（`MCPConfigManager`）、快捷开发者动作（`DeveloperActions`）、收藏查询（`SavedSearches`）、外置磁盘目录、SwiftUI 设置；双语界面文案集中在 `L10n.swift`。
 - `Sources/OilFindApp/AITopics/`：本地 AI 对话索引、平台分组视图与搜索（Claude、Codex、WorkBuddy、Antigravity、DeepSeek Harness、Cursor、OpenCode 导入器与 SQLite 压缩索引）。
-- `Sources/OilFind/main.swift`：可执行应用入口（本分支禁用了官方自动更新检查，避免覆盖本地魔改）。
+- `Sources/OilFind/main.swift`：可执行应用入口（更新检查指向 `mali20040111/mac-everything` GitHub Releases）。
 - `Sources/oilfind-mcp/`：零依赖独立 MCP stdio 代理二进制（随 `Oil Find.app` 打包签名）。
 - `Sources/oilfind-cli/`：命令行扫描、单盘/多盘性能基准与查询验证工具。
 - `Tests/`：核心引擎、应用界面与 Python 脚本测试（含 `benchmark_cold_load.py`）。

@@ -12,7 +12,7 @@ private var socketPath: String {
         return env
     }
     return FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Mac Everything/ipc.sock").path
+        .appendingPathComponent("Library/Application Support/Everything/ipc.sock").path
 }
 
 private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[String: Any], Error> {

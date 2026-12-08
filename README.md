@@ -80,7 +80,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 </p>
 
 ### 5. Built-in MCP Server (`maceverything-mcp`)
-- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/maceverything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Mac Everything/ipc.sock`).
+- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/maceverything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Everything/ipc.sock`).
 - **One-Click Client Setup** in Settings for detected clients (**Claude Code**, **Claude Desktop**, **Codex**, **Antigravity**, **Cursor**, **OpenCode** — automatically showing only clients installed on your Mac).
 
 ---
@@ -188,16 +188,16 @@ scripts/install.sh     # builds Release, installs /Applications/Everything.app, 
 - **Run tests & benchmarks**:
   ```sh
   swift test
-  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
-  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
+  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
+  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
   ```
-- **Uninstall**: Quit the app and remove `/Applications/Everything.app` and `~/Library/Application Support/Mac Everything`.
+- **Uninstall**: Quit the app and remove `/Applications/Everything.app` and `~/Library/Application Support/Everything`.
 
 ---
 
 ## Architecture & Privacy
 
-- **100% Local & Private**: File indexes, frecency history, AI topic indexes, and the `0600` local MCP socket all remain strictly in `~/Library/Application Support/Mac Everything/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
+- **100% Local & Private**: File indexes, frecency history, AI topic indexes, and the `0600` local MCP socket all remain strictly in `~/Library/Application Support/Everything/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
 - **Zero Third-Party Dependencies**: Pure Swift 5 + a single C target (`CMacEverything`) using Apple system frameworks only.
 - **Project Layout**:
   - `Sources/CMacEverything` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation

@@ -54,7 +54,7 @@ final class AITopicManager: ObservableObject {
     #if DEBUG
     private(set) var snapshot = false
     #endif
-    static let defaultURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mac Everything/ai-topics/index.sqlite")
+    static let defaultURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Everything/ai-topics/index.sqlite")
     private static func providerPreferenceKey(_ provider: AITopicProvider) -> String { "aiTopicsProvider.\(provider.rawValue).enabled" }
     init(defaults: UserDefaults = .standard, url: URL? = nil, locations: AITopicLocations = .local,
          detectProviders: @escaping () -> Set<AITopicProvider> = { AITopicInstallation.installed() }) {
@@ -136,7 +136,7 @@ final class AITopicManager: ObservableObject {
         syncQueue = AITopicSyncQueue(); failedProviders.removeAll()
         onAvailabilityChange?()
         guard usable else { indexing = false; failed = false; onChange?(); return }
-        // Enabled installations may create their data directory after Mac Everything starts.
+        // Enabled installations may create their data directory after Everything starts.
         var roots: [String] = []
         if providers.contains(.codex) { roots.append(locations.codex.path) }
         if providers.contains(.claude) { roots.append(contentsOf: [locations.claude.path, locations.claudeDesktop.path]) }
@@ -371,7 +371,7 @@ final class AITopicManager: ObservableObject {
     }
     private static func reportFailure(_ error: Error, provider: AITopicProvider, stage: String) {
         #if DEBUG
-        NSLog("Mac Everything topic sync: provider=%@ stage=%@ error=%@", provider.rawValue, stage, error.localizedDescription)
+        NSLog("Everything topic sync: provider=%@ stage=%@ error=%@", provider.rawValue, stage, error.localizedDescription)
         #endif
     }
     func search(_ text: String, provider: AITopicProvider?, limit: Int = 100, completion: @escaping (Result<AITopicSearchResult, Error>) -> Void) {

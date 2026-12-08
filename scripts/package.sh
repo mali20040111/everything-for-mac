@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 MODE="${MACEVERYTHING_PACKAGE_MODE:-developer-id}"
-APP_PATH="$PROJECT_DIR/build/Mac Everything.app"
+APP_PATH="$PROJECT_DIR/build/Everything.app"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
 ARCHIVE_PATH="$PROJECT_DIR/build/Mac-Everything-$VERSION.zip"
@@ -38,8 +38,8 @@ fi
 
 case "$MODE" in
     bridge)
-        if ! security find-identity -v -p codesigning | grep -q '"Mac Everything Self-Signed"'; then
-            printf '%s\n' 'Bridge packaging requires the existing "Mac Everything Self-Signed" identity.' >&2
+        if ! security find-identity -v -p codesigning | grep -q '"Everything Self-Signed"'; then
+            printf '%s\n' 'Bridge packaging requires the existing "Everything Self-Signed" identity.' >&2
             exit 1
         fi
         unset MACEVERYTHING_SIGN_IDENTITY

@@ -9,7 +9,7 @@ enum LegacyAuthorizationCleanup {
 
     static var licenseFileURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Mac Everything/license.json")
+            .appendingPathComponent("Library/Application Support/Everything/license.json")
     }
 
     static func run(

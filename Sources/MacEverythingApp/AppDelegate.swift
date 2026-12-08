@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var indexStateStartedAt = ProcessInfo.processInfo.systemUptime
     private var limited = false
     private var countItem: NSMenuItem?, limitedItem: NSMenuItem?, loginItem: NSMenuItem?, rescanItem: NSMenuItem?, mcpItem: NSMenuItem?
-    static let dbURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mac Everything/index.maceverything")
+    static let dbURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Everything/index.maceverything")
     private static let showRequest = Notification.Name("com.mali.maceverything.show")
     func applicationDidFinishLaunching(_ notification: Notification) {
         LegacyAuthorizationCleanup.run()

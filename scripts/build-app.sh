@@ -54,7 +54,7 @@ for target in package["targets"]:
         name = package["name"] + "_" + target["c99name"] + ".bundle"
         shutil.copytree(binary / name, resources / name)
 ' "$BINARY_DIR" "$APP_PATH/Contents/Resources"
-SELF_SIGNED="Mac Everything Self-Signed"
+SELF_SIGNED="Everything Self-Signed"
 if [[ "$CONFIGURATION" == debug ]]; then
     [[ -f "$APP_PATH/Contents/MacOS/maceverything-mcp" ]] && codesign --force --sign - "$APP_PATH/Contents/MacOS/maceverything-mcp"
     codesign --force --sign - --identifier com.mali.maceverything.debug "$APP_PATH"

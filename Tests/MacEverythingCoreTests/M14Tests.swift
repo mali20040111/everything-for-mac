@@ -8,7 +8,7 @@ final class M14Tests: XCTestCase {
         let root = fm.temporaryDirectory.appendingPathComponent("MacEverythingM14-\(UUID().uuidString)")
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        for directory in ["Mac Everything.app", "readme", "Readme.app", "docs", "项目目录"] {
+        for directory in ["My App.app", "readme", "Readme.app", "docs", "项目目录"] {
             try fm.createDirectory(at: root.appendingPathComponent(directory), withIntermediateDirectories: true)
         }
         for file in ["b c.md", "main.swift", "README.md", "README documentation.md", "docs.md", "other.txt", "项目文档.md"] {
@@ -34,7 +34,7 @@ final class M14Tests: XCTestCase {
             ("file:///a/b%ZZ.md", "file:///a/b%ZZ.md"),
             ("file:///a/b%FF.md", "file:///a/b%FF.md"),
             ("file://localhost", "file://localhost"),
-            ("/a/Mac\\ Everything.app", "/a/Mac Everything.app"),
+            ("/a/My\\ App.app", "/a/My App.app"),
             (#"/a/\(b\)\'c\"\&\;\[d\].md"#, #"/a/(b)'c"&;[d].md"#),
             (#"/a/b\d\q.md"#, #"/a/b\d\q.md"#),
             ("/a/main.swift:10:5", "/a/main.swift"),
@@ -45,7 +45,7 @@ final class M14Tests: XCTestCase {
             ("/a/main.swift:", "/a/main.swift:"),
             ("/a/main.swift/:12", "/a/main.swift/:12"),
             ("file:///a/b/", "/a/b/"),
-            ("/a/Mac Everything.app", "/a/Mac Everything.app"),
+            ("/a/My App.app", "/a/My App.app"),
             ("readme", "readme"),
             ("report final", "report final"),
             (" \treadme\n", " \treadme\n"),
@@ -57,11 +57,11 @@ final class M14Tests: XCTestCase {
             XCTAssertEqual(Query.normalizePaste(input), expected, input)
             XCTAssertEqual(Query.parse(input).raw, expected.precomposedStringWithCanonicalMapping, input)
         }
-        let path = Query.parse(" \t'/a/Mac\\ Everything.app'\n", pathExists: { _ in true })
-        XCTAssertEqual(path.raw, "/a/Mac Everything.app")
+        let path = Query.parse(" \t'/a/My\\ App.app'\n", pathExists: { _ in true })
+        XCTAssertEqual(path.raw, "/a/My App.app")
         XCTAssertEqual(path.clauses.count, 1)
         guard case .path(let components) = path.clauses[0].alternatives[0].matcher else { return XCTFail("Expected one path atom") }
-        XCTAssertEqual(components.map { String(decoding: $0, as: UTF8.self) }, ["", "a", "mac everything.app"])
+        XCTAssertEqual(components.map { String(decoding: $0, as: UTF8.self) }, ["", "a", "my app.app"])
         XCTAssertEqual(Query.parse("\"a b\" c").clauses.count, 2)
         XCTAssertEqual(Query.parse("\"/a/b c\" \"d/e\"").clauses.count, 2)
         XCTAssertEqual(Query.parse("\"/a/b c\" !readme").clauses.count, 2)
@@ -73,7 +73,7 @@ final class M14Tests: XCTestCase {
 
     func testT111PastedPathsFindExactlyOneEntry() throws {
         try withTree { root, store in
-            for name in ["Mac Everything.app", "b c.md", "main.swift"] {
+            for name in ["My App.app", "b c.md", "main.swift"] {
                 let path = root.appendingPathComponent(name).path
                 let url = URL(fileURLWithPath: path, isDirectory: false)
                 var inputs = ["'\(path)'", "\"\(path)\"", " \t'\(path)'\n", path,

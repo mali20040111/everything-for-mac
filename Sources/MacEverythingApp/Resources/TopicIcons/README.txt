@@ -1,4 +1,4 @@
-Provider icons identify the original applications; they are not Mac Everything artwork.
+Provider icons identify the original applications; they are not Everything artwork.
 
 Claude: extracted at 128px from Claude.app/Contents/Resources/electron.icns,
 Claude desktop 2.37337.1, bundle ID com.anthropic.claudefordesktop.

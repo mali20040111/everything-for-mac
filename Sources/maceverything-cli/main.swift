@@ -4,7 +4,7 @@ import MacEverythingCore
 import CMacEverything
 
 let args = Array(CommandLine.arguments.dropFirst())
-let dbDefault = NSHomeDirectory() + "/Library/Caches/Mac Everything/cli-index.maceverything"
+let dbDefault = NSHomeDirectory() + "/Library/Caches/Everything/cli-index.maceverything"
 func option(_ key: String, fallback: String = "") -> String {
     guard let i = args.firstIndex(of: key), i + 1 < args.count else { return fallback }
     return args[i+1]

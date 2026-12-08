@@ -14,7 +14,7 @@ import uuid
 
 def check_launch(package, developer_id=False, isolated_instance=False):
     if not isolated_instance and subprocess.run(["/usr/bin/pgrep", "-x", "MacEverything"], capture_output=True).returncode == 0:
-        raise RuntimeError("Quit the running Mac Everything before checking the packaged launch.")
+        raise RuntimeError("Quit the running Everything before checking the packaged launch.")
     with tempfile.TemporaryDirectory(prefix="maceverything-launch-") as temporary:
         root = Path(temporary).resolve()
         if package.is_dir():

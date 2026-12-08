@@ -30,9 +30,9 @@ scripts/install.sh                    # 编译 release、覆盖安装 /Applicati
 性能回归基准（对本机真实索引只读测试，不修改索引文件）：
 
 ```sh
-.build/release/maceverything-cli stats --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
-.build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
-.build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
+.build/release/maceverything-cli stats --db "$HOME/Library/Application Support/Everything/index.maceverything"
+.build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
+.build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
 ```
 
 ## 约定

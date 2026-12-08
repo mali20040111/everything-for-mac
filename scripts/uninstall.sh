@@ -9,7 +9,7 @@ esac
 
 printf '%s\n' 'The following will be deleted:' \
     '/Applications/Everything.app' \
-    "$HOME/Library/Application Support/Mac Everything" \
+    "$HOME/Library/Application Support/Everything" \
     'Settings: com.mali.maceverything' \
     'Legacy authorization item: com.mali.maceverything.trial'
 if [[ "$PURGE" == true ]]; then
@@ -30,12 +30,12 @@ if pgrep -x MacEverything >/dev/null; then
     if kill -0 "$QUIT_REQUEST_PID" 2>/dev/null; then kill "$QUIT_REQUEST_PID" 2>/dev/null || true; fi
     wait "$QUIT_REQUEST_PID" 2>/dev/null || true
     if pgrep -x MacEverything >/dev/null; then
-        printf '%s\n' 'Mac Everything did not quit within 5 seconds.' >&2
+        printf '%s\n' 'Everything did not quit within 5 seconds.' >&2
         exit 1
     fi
 fi
 
-rm -rf "/Applications/Everything.app" "$HOME/Library/Application Support/Mac Everything"
+rm -rf "/Applications/Everything.app" "$HOME/Library/Application Support/Everything"
 # Retain both opt-in evaluation anchors across a normal reinstall.
 PRO_EVALUATION_START="$(defaults read com.mali.maceverything proEvaluationStartedAt 2>/dev/null || true)"
 PRO_EVALUATION_SEEN="$(defaults read com.mali.maceverything proEvaluationLastSeenAt 2>/dev/null || true)"

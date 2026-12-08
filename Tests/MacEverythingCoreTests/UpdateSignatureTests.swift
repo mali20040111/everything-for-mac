@@ -28,7 +28,7 @@ final class UpdateSignatureTests: XCTestCase {
         signing.running = try makeRequirement("identifier \"running\"")
         signing.developerID = try makeRequirement("identifier \"developer\"")
         signing.developerIDValid = true
-        XCTAssertNoThrow(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Mac Everything.app")))
+        XCTAssertNoThrow(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Everything.app")))
         XCTAssertEqual(signing.legacyAttempts, 1)
         XCTAssertEqual(signing.developerIDAttempts, 1)
         XCTAssertEqual(signing.developerIDSources, [SystemUpdateSignature.developerIDRequirement])
@@ -39,7 +39,7 @@ final class UpdateSignatureTests: XCTestCase {
         signing.running = try makeRequirement("identifier \"running\"")
         signing.developerID = try makeRequirement("identifier \"developer\"")
         signing.legacyValid = true
-        XCTAssertNoThrow(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Mac Everything.app")))
+        XCTAssertNoThrow(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Everything.app")))
         XCTAssertEqual(signing.legacyAttempts, 1)
         XCTAssertEqual(signing.developerIDAttempts, 0)
         XCTAssertTrue(signing.developerIDSources.isEmpty)
@@ -49,7 +49,7 @@ final class UpdateSignatureTests: XCTestCase {
         let signing = CodeSigning()
         signing.running = try makeRequirement("identifier \"running\"")
         signing.developerID = try makeRequirement("identifier \"developer\"")
-        XCTAssertThrowsError(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Mac Everything.app"))) {
+        XCTAssertThrowsError(try SystemUpdateSignature(codeSigning: signing).validate(URL(fileURLWithPath: "/test/Everything.app"))) {
             XCTAssertEqual($0 as? UpdateFailure, .signature)
         }
         XCTAssertEqual(signing.legacyAttempts, 1)
@@ -155,8 +155,8 @@ final class UpdateSignatureIntegrationTests: XCTestCase {
         let temporary = fm.temporaryDirectory.appendingPathComponent("maceverything-update-chain-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: temporary) }
         try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let app = temporary.appendingPathComponent("Mac Everything.app")
-        try fm.copyItem(at: fixture.appendingPathComponent("old/Mac Everything.app"), to: app)
+        let app = temporary.appendingPathComponent("Everything.app")
+        try fm.copyItem(at: fixture.appendingPathComponent("old/Everything.app"), to: app)
 
         func install(_ archiveName: String, _ feedName: String, in directory: String, current: UpdateVersion) throws -> UpdateVersion {
             let archive = fixture.appendingPathComponent("\(directory)/\(archiveName)")
@@ -190,7 +190,7 @@ final class UpdateSignatureIntegrationTests: XCTestCase {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("maceverything-signature-" + UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: root) }
-        let app = root.appendingPathComponent("Mac Everything.app", isDirectory: true)
+        let app = root.appendingPathComponent("Everything.app", isDirectory: true)
         let executable = app.appendingPathComponent("Contents/MacOS/MacEverything")
         let helper = app.appendingPathComponent("Contents/Frameworks/MacEverythingHelper")
         try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)

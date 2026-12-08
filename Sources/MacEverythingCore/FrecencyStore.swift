@@ -17,7 +17,7 @@ public final class FrecencyStore {
     private let saveQueue = DispatchQueue(label: "com.mali.maceverything.frecency", qos: .utility)
 
     public static let defaultURL: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Mac Everything/frecency.json")
+        .appendingPathComponent("Library/Application Support/Everything/frecency.json")
 
     public init(fileURL: URL? = FrecencyStore.defaultURL, maxEntries: Int = 1000) {
         self.fileURL = fileURL

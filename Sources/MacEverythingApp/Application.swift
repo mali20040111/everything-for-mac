@@ -9,16 +9,16 @@ public enum Application {
     if arguments.contains("--snapshot") {
         let externalDrives = ExternalDriveCatalog()
         do { try externalDrives.prepareArguments(&arguments); try appExtension?.prepareArguments(&arguments) }
-        catch { fputs("Mac Everything arguments: \(error)\n", stderr); exit(1) }
+        catch { fputs("Everything arguments: \(error)\n", stderr); exit(1) }
         appExtension?.attachExternalDrives(externalDrives)
         do { try Snapshot.run(arguments, appExtension: appExtension, externalDrives: externalDrives); exit(0) }
-        catch { fputs("Mac Everything snapshot: \(error)\n", stderr); exit(1) }
+        catch { fputs("Everything snapshot: \(error)\n", stderr); exit(1) }
     }
     if UpdateExercise.handles(arguments) {
         do { try UpdateExercise.start(arguments); NSApplication.shared.run(); exit(0) }
-        catch { fputs("Mac Everything update exercise: \(error)\n", stderr); exit(1) }
+        catch { fputs("Everything update exercise: \(error)\n", stderr); exit(1) }
     }
-    fputs("Mac Everything: Debug builds only support --snapshot and controlled test probes; background indexing is disabled.\n", stderr)
+    fputs("Everything: Debug builds only support --snapshot and controlled test probes; background indexing is disabled.\n", stderr)
     exit(2)
 #else
     let externalDrives = ExternalDriveCatalog()

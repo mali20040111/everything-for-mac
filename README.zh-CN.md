@@ -80,7 +80,7 @@
 </p>
 
 ### 5. 内置本地 MCP Server（`maceverything-mcp`）
-- 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/maceverything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Mac Everything/ipc.sock`）通信。
+- 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/maceverything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Everything/ipc.sock`）通信。
 - 设置页提供 **一键客户端配置**（支持 **Claude Code、Claude Desktop、Codex、Antigravity、Cursor、OpenCode**，自动只显示本机已安装客户端）。
 
 ---
@@ -188,16 +188,16 @@ scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.
 - **运行单测与性能基准**：
   ```sh
   swift test
-  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
-  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Mac Everything/index.maceverything"
+  .build/release/maceverything-cli bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
+  .build/release/maceverything-cli multi-bench --db "$HOME/Library/Application Support/Everything/index.maceverything"
   ```
-- **卸载**：退出应用并删除 `/Applications/Everything.app` 与 `~/Library/Application Support/Mac Everything`。
+- **卸载**：退出应用并删除 `/Applications/Everything.app` 与 `~/Library/Application Support/Everything`。
 
 ---
 
 ## 架构与隐私
 
-- **纯本地运行、零上传**：文件索引、Frecency 记录、本地 AI 话题索引与 `0600` 本地 MCP Socket 全部只保存在 `~/Library/Application Support/Mac Everything/`；手动「检查更新…」仅读取本仓库的 GitHub Releases API。
+- **纯本地运行、零上传**：文件索引、Frecency 记录、本地 AI 话题索引与 `0600` 本地 MCP Socket 全部只保存在 `~/Library/Application Support/Everything/`；手动「检查更新…」仅读取本仓库的 GitHub Releases API。
 - **零第三方依赖**：纯 Swift 5 + 单个 C 目标（`CMacEverything`），只使用 Apple 系统框架。
 - **代码目录**：
   - `Sources/CMacEverything` — 64B NEON 搜索、融合打分、整词匹配、预取、`getattrlistbulk`、SWAR/SplitMix64 哈希与向量化校验

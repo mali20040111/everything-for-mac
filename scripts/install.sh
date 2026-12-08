@@ -23,9 +23,12 @@ for application in 'Sift:com.oiloil.sift' 'OilFind:com.oiloil.find' 'MacEverythi
 done
 
 # Migrate existing local index and settings smoothly when upgrading from older bundle names.
+NEW_SUPPORT="$HOME/Library/Application Support/Everything"
+PREV_SUPPORT="$HOME/Library/Application Support/Mac Everything"
 OLD_SUPPORT="$HOME/Library/Application Support/Oil Find"
-NEW_SUPPORT="$HOME/Library/Application Support/Mac Everything"
-if [[ -d "$OLD_SUPPORT" && ! -f "$NEW_SUPPORT/index.maceverything" ]]; then
+if [[ -d "$PREV_SUPPORT" && ! -d "$NEW_SUPPORT" ]]; then
+    mv "$PREV_SUPPORT" "$NEW_SUPPORT"
+elif [[ -d "$OLD_SUPPORT" && ! -f "$NEW_SUPPORT/index.maceverything" ]]; then
     mkdir -p "$NEW_SUPPORT"
     [[ -f "$OLD_SUPPORT/index.oilfind" ]] && cp "$OLD_SUPPORT/index.oilfind" "$NEW_SUPPORT/index.maceverything"
     [[ -f "$OLD_SUPPORT/frecency.json" ]] && cp "$OLD_SUPPORT/frecency.json" "$NEW_SUPPORT/frecency.json"

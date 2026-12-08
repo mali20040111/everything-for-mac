@@ -10,7 +10,7 @@ final class LocalIPCServer {
             return override
         }
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Mac Everything/ipc.sock").path
+            .appendingPathComponent("Library/Application Support/Everything/ipc.sock").path
     }
 
     private let socketPath: String

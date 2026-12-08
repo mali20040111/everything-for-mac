@@ -56,7 +56,7 @@ final class M18Tests: XCTestCase {
     }
 
     private final class Files: UpdateFileOperations {
-        var paths: Set<String> = ["/test/Mac Everything.app"]
+        var paths: Set<String> = ["/test/Everything.app"]
         var writable = true, badHash = false, failReplacement = false, failReceipt = false
         var candidateVersion = UpdateVersion("1.3.0", build: 6)!
         var moves: [(String, String)] = []
@@ -64,7 +64,7 @@ final class M18Tests: XCTestCase {
         func createWorkspace(beside app: URL) throws -> URL { URL(fileURLWithPath: "/test/.maceverything-update-test") }
         func verifyArchive(_ archive: URL, manifest: UpdateManifest) throws { if badHash { throw UpdateFailure.integrity } }
         func extractArchive(_ archive: URL, into workspace: URL) throws -> URL {
-            let candidate = workspace.appendingPathComponent("unpacked/Mac Everything.app"); paths.insert(candidate.path); return candidate
+            let candidate = workspace.appendingPathComponent("unpacked/Everything.app"); paths.insert(candidate.path); return candidate
         }
         func version(of app: URL) throws -> UpdateVersion { candidateVersion }
         func move(_ source: URL, to destination: URL) throws {
@@ -80,12 +80,12 @@ final class M18Tests: XCTestCase {
         func validate(_ app: URL) throws { if !valid { throw UpdateFailure.signature } }
     }
     private func install(_ files: Files, _ signature: Signature = Signature()) throws -> UpdateInstallation {
-        try UpdateInstaller(application: URL(fileURLWithPath: "/test/Mac Everything.app"), current: current, files: files, signature: signature)
+        try UpdateInstaller(application: URL(fileURLWithPath: "/test/Everything.app"), current: current, files: files, signature: signature)
             .install(archive: URL(fileURLWithPath: "/test/update.zip"), manifest: manifest())
     }
     private func assertRejected(_ files: Files, _ signature: Signature = Signature(), failure: UpdateFailure, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try install(files, signature), file: file, line: line) { XCTAssertEqual($0 as? UpdateFailure, failure, file: file, line: line) }
-        XCTAssertEqual(files.paths, ["/test/Mac Everything.app"], file: file, line: line)
+        XCTAssertEqual(files.paths, ["/test/Everything.app"], file: file, line: line)
     }
     func testHashMismatchKeepsOldApp() { let files = Files(); files.badHash = true; assertRejected(files, failure: .integrity) }
     func testSignatureRequirementMismatchKeepsOldApp() {
@@ -124,7 +124,7 @@ final class M18Tests: XCTestCase {
     }
     func testStartupReceiptOnlyCleansMatchingConfirmedOrRestoredVersion() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("m18-launch-" + UUID().uuidString, isDirectory: true)
-        let app = root.appendingPathComponent("Mac Everything.app", isDirectory: true), files = SystemUpdateFiles()
+        let app = root.appendingPathComponent("Everything.app", isDirectory: true), files = SystemUpdateFiles()
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         let info = ["CFBundleIdentifier": "com.mali.maceverything", "CFBundleShortVersionString": "1.2.0", "CFBundleVersion": "5"]

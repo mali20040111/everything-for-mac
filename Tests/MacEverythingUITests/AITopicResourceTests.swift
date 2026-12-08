@@ -16,7 +16,7 @@ final class AITopicResourceTests: XCTestCase {
     func testInstalledResourcesResolveWithoutTheBuildDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("maceverything-resources-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let resources = root.appendingPathComponent("Mac Everything.app/Contents/Resources")
+        let resources = root.appendingPathComponent("Everything.app/Contents/Resources")
         let icons = resources.appendingPathComponent("MacEverything_MacEverythingApp.bundle/Resources/TopicIcons")
         try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
         let source = try XCTUnwrap(AITopicIcons.bundledImage(.codex)?.tiffRepresentation)

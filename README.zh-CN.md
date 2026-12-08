@@ -175,4 +175,5 @@ scripts/install.sh     # 编译 Release、覆盖安装到 /Applications/Oil Find
 ## 许可证与致谢
 
 - 本仓库沿用原项目的 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Lin Zhihuang`）。
-- 感谢原作者 **Lin Zhihuang** 开源了架构极度克制、设计出色的 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)。
+- **上游原作者**：感谢 **Lin Zhihuang（[@oil-oil](https://github.com/oil-oil)）** 开源了架构极度克制、设计出色的 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)。
+- **本 Fork 维护与协作者**：由 **Betsy（[@mali20040111](https://github.com/mali20040111)）** 与 **Antigravity** 共同完成性能优化、功能扩展与维护。

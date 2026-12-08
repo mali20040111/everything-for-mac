@@ -173,4 +173,5 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [docs/AI_TOPICS.md](./docs/A
 ## License & Credits
 
 - Licensed under the [**MIT License**](./LICENSE) (`Copyright (c) 2026 Lin Zhihuang`).
-- Huge thanks to **Lin Zhihuang** for creating and open-sourcing [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find).
+- **Upstream Author**: Huge thanks to **Lin Zhihuang ([@oil-oil](https://github.com/oil-oil))** for creating and open-sourcing [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find).
+- **Fork Maintainer & Co-author**: Maintained and optimized by **Betsy ([@mali20040111](https://github.com/mali20040111))** together with **Antigravity**.

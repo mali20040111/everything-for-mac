@@ -1,175 +1,168 @@
+# Oil Find — 个人性能优化与功能增强版（Fork）
+
 <p align="center">
   <img src="./assets/readme/hero.svg" width="100%" alt="Oil Find：苹果版的 Everything。按 ⇧⌘F，输入即出结果。">
 </p>
 
 <p align="center">
-  <a href="https://github.com/oil-oil/oil-find/releases/latest"><b>下载</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://find.oiloil.org">官网</a>
-  &nbsp;·&nbsp;
   <a href="./README.md">English</a>
+  &nbsp;·&nbsp;
+  <a href="#与原版的区别一览">与原版的区别</a>
+  &nbsp;·&nbsp;
+  <a href="#实测性能对比">性能对比</a>
+  &nbsp;·&nbsp;
+  <a href="#从源码构建与安装">构建安装</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/oil-oil/oil-find">原版仓库（oil-oil/oil-find）</a>
 </p>
+
+> **开源声明与致谢**
+> 本项目是基于原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)（MIT 许可证，见 [`LICENSE`](./LICENSE)）的二次开发分支（`custom/optimize`）。
+> - 如果你需要**官方签名公证的安装包**，或需要官方闭源 **Pro** 功能（图片/文档内容搜索、离线外置盘搜索），请前往原版仓库 [oil-oil/oil-find](https://github.com/oil-oil/oil-find) 或 [官网](https://find.oiloil.org) 支持原作者。
+> - 本仓库仅包含**纯开源免费版**代码，并在此基础上做了**搜索引擎底层提速、内置混合预览窗格、Frecency 智能排序、开发者快捷动作、全盘索引扩展与更多 AI 工具对话检索**等增强；同时保留了干净的 `main` 分支用于对照与同步上游。
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-zh-dark.png">
-  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find 的搜索面板：输入 readme，8 条结果按相关度排列，匹配的部分标成蓝色，底栏显示这次搜索用了 0.8 毫秒。">
+  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find 搜索面板预览">
 </picture>
 </p>
 
-Oil Find 是 macOS 上的文件搜索工具，思路和 Windows 上的 Everything 一样：自己给磁盘上的文件名建一份内存索引，不依赖 Spotlight。按 ⇧⌘F，屏幕正中弹出搜索框，每打一个字，结果就跟着出来；文件新建、改名、删除，索引都会实时更新。
+Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类似 Windows 上的 Everything：直接在内存中维护紧凑的 SoA 文件名索引，不依赖 Spotlight。按 `⇧⌘F` 唤起搜索面板，输入即出结果，并通过 FSEvents 实时增量同步文件变动。
 
-> **关于本 Fork（`custom/optimize` 分支）**
-> 本仓库 Fork 自原作者 **Lin Zhihuang** 的开源项目 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)，遵循原项目 **MIT 许可证**（保留完整 [`LICENSE`](./LICENSE) 与版权声明）。本分支面向个人日常高频使用，在原免费开源版基础上做了以下性能优化与功能增强：
->
-> - **核心搜索引擎与哈希性能重构**：ARM64 NEON 64B 展开子串扫描与单指令 ASCII 折叠、`nameOff[]` 指数跳跃/二分定位、C 层单遍融合扫描打分（`sift_scan_score_name` / `sift_filter_score_entries` / `sift_mark_descendant_dirs` / `sift_recent_chunk`）、相关度 O(N) 桶排序与直方图 Top-5000 截断、`ScratchPool` 缓冲池复用、多核并行最近文件查询、锚定前缀正则 SIMD 驱动、SWAR+SplitMix64+16 槽位预取哈希表、`MultiSearcher` 裸指针分段归并。Apple M4 实测（每条目内存仍 ~47 字节）：`buildHash` 快 **7.2×**、单盘高频查询 `a` 快 **10.2×**（13.4 ms → 1.3 ms）、锚定正则快 **14.2×**、234 万多盘 `a` 快 **10.7×**、`kind:image` 快 **8.8×**。
-> - **内置右侧混合预览窗格（`⌘P`）**：实时预览图片、PDF、代码/Markdown/配置语法高亮、文件夹目录、压缩包内容、Quick Look 缩略图与 AI 对话正文。
-> - **Frecency 常用度智能置顶**：按打开频率与时间衰减自动提升高频文件排位，并消除大结果集混合展示的主线程卡顿。
-> - **开发者快捷动作与收藏查询**：`⌘T` 在终端打开（Ghostty / Warp / iTerm2 / Terminal）、`⌘E` 在编辑器打开（Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode）、`⌘D` 收藏/取消收藏查询，以及空格/多选 Quick Look 预览增强。
-> - **更完整的索引范围与多语言匹配**：新增一键「Everything 全盘模式」及 `CoreServices/Applications`、废纸篓与缓存、挂载 `.dmg` 镜像开关；完善非 ASCII Unicode 大小写折叠与符号链接应用分类；唤起面板时自动同步检测完全磁盘访问权限。
-> - **本地 AI 话题搜索扩展**：在原有 Claude Code、Codex、WorkBuddy 基础上，新增 **Antigravity** 与 **DeepSeek Harness** 本地对话索引，支持已归档话题、拼音标题补充检索、`dm:` 时间过滤及预览窗格查看对话摘录。
-> - **自维护构建体验**：禁用官方自动更新避免覆盖本地编译版；`scripts/install.sh` 覆盖安装后自动清理 `build/` 并刷新 LaunchServices 记录，避免重复应用图标。
->
-> 从源码构建并安装到 `/Applications/Oil Find.app`：执行 `scripts/install.sh`（需 macOS 14+ / Apple Silicon 与 Xcode Command Line Tools）。
+---
 
-文件名搜索、已连接的外置磁盘搜索，以及本地 Claude Code、Codex 和 WorkBuddy 话题搜索都免费开源。「全部」会一起搜索文件和话题，也可以切到「AI 话题」分类只搜对话。搜图片和文档里的内容、搜已经拔掉的磁盘，是付费的 [Pro](#oil-find-pro) 功能。
+## 与原版的区别一览
 
-## 为什么快
+| 维度 | 原版免费开源（`oil-oil/oil-find`） | 本 Fork 优化版（`custom/optimize`） |
+| --- | --- | --- |
+| 核心搜索引擎 | ARM64 NEON 16B 扫描 + 分块比较排序 + FNV-1a 哈希 | **NEON 64B 展开 + 单遍融合打分 + O(N) 桶排序 + 缓冲池复用 + SWAR/SplitMix64 预取哈希**（热路径提速 **2×–14×**，内存仍 ~47 B/条目） |
+| 多盘归并 & 主线程合并 | Swift 堆归并；高结果集混排开销较大 | **裸指针分段归并**，修复主线程 O(N²) 与 18 万条字典分配卡顿 |
+| 预览体验 | 系统 Quick Look（`空格` / `⌘Y`） | 原有 Quick Look 增强（支持多选与空框空格预览）+ **新增右侧内置混合预览窗格（`⌘P`）**（图片/PDF/代码高亮/Markdown/配置/文件夹/压缩包/AI 对话正文） |
+| 排序智能度 | 文件名匹配度 + 时间/深度固定权重 | **新增 `FrecencyStore` 常用度置顶**：按打开频率与时间衰减自动提升高频文件排位 |
+| 开发者效率动作 | 打开、访达显示、拷贝、移至废纸篓 | **新增 `⌘T` 终端打开、`⌘E` 编辑器打开、`⌘D` 收藏常用查询** |
+| 本地 AI 话题来源 | Claude Code、Codex、WorkBuddy | **新增 Antigravity、DeepSeek Harness**，并支持归档话题、拼音标题补充、`dm:` 日期过滤与右侧预览正文 |
+| 索引覆盖范围 | 4 个常规范围开关 | **新增「Everything 全盘模式」一键开关**，及 `CoreServices/Applications`、废纸篓/缓存、挂载 `.dmg` 镜像开关；完善 Unicode 折叠与符号链接 `.app` 识别 |
+| 更新与本地构建 | 每日自动检查官方更新 | **禁用官方自动更新**避免覆盖魔改；`scripts/install.sh` 覆盖安装后**自动清理 `build/` 与 LaunchServices 残留** |
 
-- **文件名放在一块连续的内存里。** 几十万个名称按列存放，搜索时从头到尾扫一遍，不给每个文件单独创建对象。
-- **匹配交给 C 和 NEON。** 字符比较用 Apple 芯片的向量指令批量完成。
-- **越打越窄。** 每多打一个字，只在上一次的结果里继续找。
-- **只更新变化的部分。** 通过 FSEvents 监听文件变化，增量更新索引；应用重启后从上次停下的位置接着补齐。
+---
 
-下面是在一台 Apple M5（24 GB 内存）上，用仓库自带的命令行工具实测的结果，每条查询跑 20 次取中位数：
+## 本 Fork 核心优化详解
 
-| 索引范围 | 文件数 | 建索引 | 常驻内存 | `readme` | `wd`（拼音） | `kind:image` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 默认范围 | 85 万 | 3.0 秒 | 45 MB | 0.6 ms | 0.3 ms | 3.9 ms |
-| 整盘 | 750 万 | 27.2 秒 | 343 MB | 8.1 ms | 3.4 ms | 3.8 ms |
+### 1. 搜索引擎与哈希表底层重构
+- **ARM64 NEON 64B 展开与无分支折叠**（`Sources/COilFind/coilfind.c`）：`sift_find` 展开至 64 字节/轮；大小写无关匹配利用 `vorrq_u8(v, 0x20)` 替代多指令折叠，非字母字节零折叠开销。
+- **指数跳跃 + 二分定位偏移表**：`sift_scan_entries` 消除稀疏命中对 `nameOff[]` 的线性空扫。
+- **C 层单遍融合扫描与打分**：新增 `sift_scan_score_name`、`sift_filter_score_entries`、`sift_mark_descendant_dirs`、`sift_recent_chunk`，直接复用命中偏移判定匹配质量并同步输出分数直方图，短尾/单字符质量检查走内联标量避免反复启动 NEON。
+- **O(N) 桶排序与直方图 Top-5000**：相关度排序用 4096 桶计数排序与并行散射替代分块 `Array.sort` + 单线程堆归并；大结果集直接由直方图确定 Top-5000 阈值，不再维护每块堆和全量掩码。
+- **零分配缓冲池与多核扩展**：引入 `ScratchPool` 复用 worker 临时缓冲；空查询 `recent()` 改多核分块并行；锚定前缀正则（如 `^IMG_\d+`）接入 SIMD 驱动；`MultiSearcher` 使用裸指针连续分段拷贝合并。
+- **SWAR + SplitMix64 预取哈希**：替换原 FNV-1a 解决高位冲突导致的线性探测长链，并加入 16 槽位软件预取。
 
-默认范围不含开发依赖、应用包内部、资源库和系统目录，需要的话可以在设置里打开。只打一个字母时命中的文件最多，也最慢：默认范围约 11 ms，整盘约 58 ms。
+### 2. 新增实用功能
+- **内置右侧混合预览窗格（`⌘P`）**（`Sources/OilFindApp/PreviewPane.swift`）：实时预览图片（含尺寸）、PDF（首页与页数）、代码/Markdown/配置语法高亮、文件夹子项列表、ZIP/TAR 压缩包条目、Quick Look 缩略图及 AI 对话正文。
+- **Frecency 常用度加权**（`Sources/OilFindCore/FrecencyStore.swift`、`SearchPresentation.swift`）：记录打开频次与最近打开时间，按半衰期平滑衰减置顶高频目标，且仅重排前 300 项前缀，不复制海量尾部结果。
+- **开发者快捷动作**（`Sources/OilFindApp/DeveloperActions.swift`）：
+  - `⌘T`：在终端打开选中目录或文件所在目录（自动识别 Ghostty / Warp / iTerm2 / Terminal，可在设置指定）。
+  - `⌘E`：用代码编辑器打开选中项（自动识别 Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode）。
+- **收藏查询（`⌘D`）**（`Sources/OilFindApp/SavedSearches.swift`）：一键固定常用搜索条件，搜索框历史菜单直接复用。
+- **本地 AI 话题扩展**（`Sources/OilFindApp/AITopics/`）：新增 `AntigravityTopicImporter` 与 `HarnessTopicImporter`（DeepSeek Harness），支持已归档话题、拼音标题匹配、`dm:` 时间过滤；优化 `grams` 字节缓冲编码与静态缓存 `ISO8601DateFormatter`，修复半写入 JSONL 行游标跳过问题。
+- **全盘模式与权限体验**：设置页新增一键「Everything 全盘模式」及 `CoreServices/Applications`、废纸篓/缓存、挂载 `.dmg` 镜像选项；唤起面板时自动同步检测完全磁盘访问权限状态。
 
-## 搜索语法
+---
 
-| 输入 | 意思 |
+## 实测性能对比
+
+以下在同一台 **Apple M4（10 核）** 上用本仓库 `oilfind-cli` Release 构建对比原版基线与本 Fork（单盘为本机真实 34.4 万条索引，多盘为本机 34.4 万 + 两块各 100 万条目共 234 万条目，每条查询 20 次取中位数，常驻内存保持 **~47 字节/条目** 不变）：
+
+### 单盘（~344K 真实条目）
+| 测试项 | 原版中位数 / p95 | 本 Fork 中位数 / p95 | 提速 |
+| --- | ---: | ---: | ---: |
+| `buildHash`（哈希表构建） | 53.59 ms | **7.45 ms** | **7.2×** |
+| `a`（18 万命中） | 13.43 / 19.99 ms | **1.32 / 1.59 ms** | **10.2×** |
+| `e`（6.4 万命中） | 5.19 / 6.45 ms | **1.32 / 1.51 ms** | **3.9×** |
+| `re`（1.2 万命中） | 0.98 / 1.11 ms | **0.28 / 0.37 ms** | **3.5×** |
+| `kind:image`（8 千命中） | 0.28 / 0.28 ms | **0.11 / 0.12 ms** | **2.7×** |
+| `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.11 ms** | **14.2×** |
+| `(empty)` 最近文件 | 0.53 / 0.59 ms | **0.24 / 0.27 ms** | **2.2×** |
+| `typing readme`（逐字输入+退格） | 3.61 / 3.72 ms | **1.58 / 2.38 ms** | **2.3×** |
+
+### 多盘（234 万条目）
+| 测试项 | 原版中位数 / p95 | 本 Fork 中位数 / p95 | 提速 |
+| --- | ---: | ---: | ---: |
+| `a`（18.4 万命中） | 18.66 / 19.52 ms | **1.74 / 2.01 ms** | **10.7×** |
+| `kind:image`（10.8 万命中） | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
+| `item`（200 万命中） | 24.10 / 24.69 ms | **7.34 / 7.56 ms** | **3.3×** |
+| `readme`（2.4 千命中） | 0.90 / 1.03 ms | **0.48 / 0.65 ms** | **1.9×** |
+
+---
+
+## 搜索语法与快捷键
+
+### 常用搜索语法
+| 输入 | 作用 |
 | --- | --- |
-| `wd`、`wendang` | 拼音首字母或全拼，能找到「文档」 |
-| `foo bar` | 同时包含 foo 和 bar |
-| `foo \| bar` | 包含 foo 或 bar |
-| `readme !node_modules` | 包含 readme，排除 node_modules 里的 |
-| `*.png` | 通配符，匹配整个名称 |
-| `~/Desktop/ png` | 只在桌面下面找 |
-| `ext:pdf;docx`、`ext:pdf,docx` | 按扩展名；多个类型可用分号或逗号分隔 |
-| `noext:` | 查找无扩展名的文件，如 `Makefile` 或 `.env` |
-| `kind:image` | 按类型：folder、app、doc、image、video、audio、code、archive |
-| `file:`、`folder:` | 只要文件，或只要文件夹 |
-| `size:>10mb`、`size:1mb..5mb` | 按大小 |
-| `dm:today`、`dm:week`、`dm:2026-10-01` | 按修改时间 |
-| `regex:^IMG_\d+` | 正则表达式 |
+| `wd`、`wendang` | 拼音首字母或全拼（支持中文文件名与 AI 话题标题） |
+| `foo bar` / `foo \| bar` | 同时包含（AND） / 包含其一（OR） |
+| `readme !node_modules` | 排除名称或上级目录匹配项 |
+| `*.png` / `~/Desktop/ png` | 通配符 / 限定目录子树 |
+| `ext:pdf,docx` / `noext:` | 按扩展名 / 无扩展名文件 |
+| `kind:image` / `file:` / `folder:` | 按类型筛选（folder、app、doc、image、video、audio、code、archive） |
+| `size:>10mb` / `dm:today` | 按大小 / 按修改时间（`dm:7d`、`dm:week`、`dm:2026-10-01` 等） |
+| `regex:^IMG_\d+` / `case:README` | 正则表达式 / 区分大小写 |
 
-从终端或编辑器复制来的路径可以直接粘贴：`file://` 链接、带引号或转义的路径、末尾带 `:行:列` 的路径都能识别。在搜索框里按 ⌘/ 可以随时打开语法速查。
-
-## 键盘操作
-
+### 快捷键（含本 Fork 新增项）
 | 按键 | 作用 |
 | --- | --- |
-| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> | 打开搜索，可以在设置里改 |
-| <kbd>Return</kbd> | 打开 |
-| <kbd>⌘</kbd><kbd>Return</kbd> | 在访达中显示 |
-| <kbd>空格</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | 用 Quick Look 预览（选中结果后按空格） |
-| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | 拷贝文件、拷贝路径、拷贝名称 |
-| <kbd>⌘</kbd><kbd>⌫</kbd> | 移到废纸篓 |
-| <kbd>Tab</kbd> / <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> | 切换类型 |
-| <kbd>⌘</kbd><kbd>K</kbd> | 清空搜索并继续输入 |
-| <kbd>⌘</kbd><kbd>/</kbd> | 语法速查 |
+| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> | 唤起 / 隐藏搜索面板（可在设置中修改） |
+| <kbd>Return</kbd> / <kbd>⌘</kbd><kbd>Return</kbd> | 打开 / 在访达中显示 |
+| <kbd>⌘</kbd><kbd>P</kbd> | **切换右侧内置预览窗格**（本 Fork 新增） |
+| <kbd>⌘</kbd><kbd>T</kbd> / <kbd>⌘</kbd><kbd>E</kbd> | **在终端打开所在目录 / 在代码编辑器中打开**（本 Fork 新增） |
+| <kbd>⌘</kbd><kbd>D</kbd> | **收藏 / 取消收藏当前查询**（本 Fork 新增） |
+| <kbd>空格</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look 预览（支持多选预览与空框预览） |
+| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | 拷贝文件 / 拷贝路径 / 拷贝名称 |
+| <kbd>⌘</kbd><kbd>⌫</kbd> | 移到废纸篓（支持 `Shift` 多选批量删除） |
+| <kbd>Tab</kbd> / <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> | 切换文件类型或 AI 话题分类 |
+| <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> | 清空搜索 / 打开语法速查 |
 
-结果也可以直接拖到别的应用里。右键点击文件夹，选「在此文件夹内搜索」可继续查找其中的文件。最近 10 条查询保存在本机；点搜索框右侧的时钟图标可以再次使用或清空记录。
+---
 
-## Oil Find Pro
+## 从源码构建与安装
 
-免费版开源，永久免费。Pro 是在它之上的闭源付费功能，一次买断，可以免费试用 7 天。
-
-| | 免费版 | Pro |
-| --- | :---: | :---: |
-| 按文件名搜索：拼音、通配符、正则，按类型、大小、时间筛选 | ✓ | ✓ |
-| 本地 AI 话题：Claude Code、Claude 桌面端 Code 会话、Codex、WorkBuddy | ✓ | ✓ |
-| 实时更新、Quick Look 预览、拖放、全键盘操作 | ✓ | ✓ |
-| 排除文件夹和文件类型、应用内更新 | ✓ | ✓ |
-| 外置磁盘：插上就建立索引，实时更新 | ✓ | ✓ |
-| 外置磁盘拔掉后也能搜到 | | ✓ |
-| 图片内容：截图、照片里的文字与画面 | | ✓ |
-| 文档内容：PDF、Word、PowerPoint、Excel、Pages、Markdown 等 | | ✓ |
-| 源码 | 开源，MIT | 闭源 |
-| 价格 | 免费 | ¥49（其他地区 $9.99）一次买断 |
-
-Pro 和免费版是同一个安装包：
-
-- 从 Releases 或官网下载后，免费功能直接可用，不激活也不会过期。
-- 想用 Pro，在设置的 Oil Find Pro 分区点「免费试用 7 天」，或输入授权码。试用结束只停用 Pro 功能，其他照常。
-- 从源码构建得到的是不含 Pro 的免费版。
-- 图片和文档都在本机处理，不上传。
-
-购买和详情见 [find.oiloil.org/pro](https://find.oiloil.org/pro)。
-
-## 安装
-
-1. 从 [Releases](https://github.com/oil-oil/oil-find/releases/latest) 下载 `Oil-Find.zip`，解压后把 Oil Find 拖进「应用程序」。
-2. 直接打开即可。正式安装包已使用 Developer ID 签名并通过 Apple 公证。签名身份已更换，macOS 可能会要求重新授予完全磁盘访问权限。
-3. 按 ⇧⌘F 开始搜索。
-4. 可选：授予「完全磁盘访问权限」后，邮件附件和其他应用的数据也能搜到。不授予也能正常使用。
-
-有新版本时，Oil Find 会提示你，点「更新并重启」就行。自动检查可以在设置里关掉。
-
-安装包里带有 Pro，不激活也可以一直免费使用，区别见上面的 [Oil Find Pro](#oil-find-pro)。
-
-卸载时退出 Oil Find，删掉「应用程序」里的 Oil Find 和 `~/Library/Application Support/Oil Find` 即可。
-
-## 从源码构建
-
-需要 macOS 14 和 Swift 5.10 以上（Xcode 15.3 或更新）。
+本仓库只提供源码构建（不含原版闭源 Pro 模块），需要 **macOS 14+**、**Apple Silicon（M 系列芯片）** 以及 **Xcode Command Line Tools**（无需安装完整 Xcode 即可编译与打包）：
 
 ```sh
-git clone https://github.com/oil-oil/oil-find.git
+git clone -b custom/optimize https://github.com/mali20040111/oil-find.git
 cd oil-find
-swift test
-scripts/build-app.sh   # 生成 build/Oil Find.app
-scripts/install.sh     # 构建并安装到「应用程序」
+scripts/install.sh     # 编译 Release、覆盖安装到 /Applications/Oil Find.app 并自动清理 build/
 ```
 
-从源码构建得到的是免费版，不含 Pro。自己构建的应用使用临时签名，每次重新构建后，需要重新授予一次完全磁盘访问权限。
+- **保留完全磁盘访问权限小技巧**：默认自编译使用临时（ad-hoc）签名，每次重编后 macOS 可能会要求重新勾选「完全磁盘访问权限」。运行一次 `scripts/create-signing-cert.sh` 创建本地自签名证书后，后续用 `scripts/install.sh` 覆盖安装即可自动保留权限。
+- **跑性能基准**：
+  ```sh
+  .build/release/oilfind-cli bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  .build/release/oilfind-cli multi-bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  ```
+- **卸载**：退出 Oil Find，删除 `/Applications/Oil Find.app` 和 `~/Library/Application Support/Oil Find` 即可。
 
-## 隐私
+---
 
-- 文件名搜索读取名称、大小和修改时间；本地 AI 话题搜索还会读取 Claude Code、Codex 和 WorkBuddy 保存在本机的标题与对话正文，不会上传。Pro 开启图片或文档内容搜索后，会在本机读取这些文件提取文字，结果同样只存在本机。
-- 索引只保存在本机的 `~/Library/Application Support/Oil Find/`。
-- 每天检查一次新版本：只请求一个版本信息文件，不带任何设备或使用数据，可以在设置里关闭。
-- 使用 Pro 时，授权每天联网校验一次，只发送授权码、设备标识和设备名。
+## 隐私与限制
 
-## 目前的限制
-
-- 只支持 Apple 芯片和 macOS 14 及以上。
-- 不支持网络卷。
-- 外置磁盘拔掉后，免费版搜不到上面的文件；Pro 可以。
-- AI 话题搜索支持保存在本机的 Claude Code、Claude 桌面端 Code 会话、Codex、WorkBuddy 对话。Claude 普通网页聊天、尚未保存到本机的 WorkBuddy 云端内容，以及 WorkBuddy 已归档或删除的会话、临时 Quick Ask 和子代理会话都不在搜索范围内。Pro 还能搜索图片和文档里的文字。
+- **纯本地运行、零上传**：文件索引、Frecency 记录与本地 AI 话题索引（Claude Code、Codex、WorkBuddy、Antigravity、DeepSeek Harness）全部只保存在本机 `~/Library/Application Support/Oil Find/`。本 Fork 已禁用自动更新联网检查。
+- **系统限制**：仅支持 Apple Silicon 与 macOS 14+；不支持网络卷；外置磁盘拔出后不支持离线搜索（离线盘与图片/文档内容搜索属于原版闭源 Pro 能力，请支持[原版项目](https://github.com/oil-oil/oil-find)）。
 
 ## 项目结构
 
-| 目录 | 内容 |
+| 目录 | 说明 |
 | --- | --- |
-| `Sources/COilFind` | C 代码：批量读取目录、名称比较、搜索评分 |
-| `Sources/OilFindCore` | 扫描、索引、查询、实时更新、持久化、应用更新 |
-| `Sources/OilFindApp` | AppKit 应用和设置界面 |
-| `Sources/OilFind` | 应用入口 |
-| `Sources/oilfind-cli` | 命令行工具，用来测速和排查问题 |
-| `site` | 官网 [find.oiloil.org](https://find.oiloil.org) |
+| `Sources/COilFind` | C 层：NEON 64B 搜索、融合打分、`getattrlistbulk` 目录读取、SWAR 哈希与 Bloom 过滤 |
+| `Sources/OilFindCore` | 扫描、SoA 索引、查询解析、O(N) 桶排序搜索、FSEvents 增量更新、持久化与 `FrecencyStore` |
+| `Sources/OilFindApp` | AppKit 面板、右侧 `PreviewPane`、`DeveloperActions`、`SavedSearches`、设置与 `AITopics/` |
+| `Sources/OilFind` | 应用组装入口 |
+| `Sources/oilfind-cli` | 命令行扫描、查询校验与单盘/多盘性能基准工具 |
 
-索引的数据结构和设计约束见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)，开发约定见 [AGENTS.md](./AGENTS.md)。
+更多架构细节见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)、[docs/AI_TOPICS.md](./docs/AI_TOPICS.md) 与 [AGENTS.md](./AGENTS.md)。
 
-## 参与贡献
+## 许可证与致谢
 
-欢迎提 Issue 和 Pull Request。项目只做文件搜索这一件事，匹配、排序、索引、性能和界面方面的改进都欢迎。Pro 功能（图片和文档内容、拔掉的磁盘也能搜）在私有仓库里维护，实现这些功能的 Pull Request 不会合并。
-
-## 许可证
-
-本仓库的代码使用 [MIT](./LICENSE) 许可证。Pro 模块不在本仓库里，不开源；Releases 和官网的安装包包含它。
+- 本仓库沿用原项目的 [**MIT License**](./LICENSE)（`Copyright (c) 2026 Lin Zhihuang`）。
+- 感谢原作者 **Lin Zhihuang** 开源了架构极度克制、设计出色的 [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)。

@@ -1,175 +1,166 @@
+# Oil Find — Performance & Workflow Fork (`custom/optimize`)
+
 <p align="center">
   <img src="./assets/readme/hero.en.svg" width="100%" alt="Oil Find: Everything, for the Mac. Press ⇧⌘F and results appear as you type.">
 </p>
 
 <p align="center">
-  <a href="https://github.com/oil-oil/oil-find/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://find.oiloil.org/en">Website</a>
-  &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
+  &nbsp;·&nbsp;
+  <a href="#upstream-vs-this-fork">What's Different</a>
+  &nbsp;·&nbsp;
+  <a href="#benchmarks">Benchmarks</a>
+  &nbsp;·&nbsp;
+  <a href="#build--install">Build &amp; Install</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/oil-oil/oil-find">Upstream (oil-oil/oil-find)</a>
 </p>
+
+> **Upstream Attribution & License**
+> This repository is a personal fork (`custom/optimize`) of [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang**, distributed under the original **MIT License** (see [`LICENSE`](./LICENSE)).
+> - If you want **official Apple-notarized releases** or the closed-source **Pro** add-on (image/document content search and unplugged external drive search), please visit the upstream repository [oil-oil/oil-find](https://github.com/oil-oil/oil-find) or [find.oiloil.org](https://find.oiloil.org/en) to support the original author.
+> - This fork builds strictly from the **open-source free core**, adding low-level C/NEON/O(N) search optimizations, a built-in hybrid preview pane, frecency ranking, developer shortcuts, expanded index scopes, and additional local AI conversation importers. The `main` branch stays clean for tracking upstream.
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="The Oil Find search panel: readme is typed, eight results are ranked by relevance with the matching part in blue, and the footer shows the search took 0.2 milliseconds.">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find search panel">
 </picture>
 </p>
 
-Oil Find is a file search tool for macOS that works like Everything on Windows: it keeps its own in-memory index of every file name on your disk instead of relying on Spotlight. Press ⇧⌘F, a search field appears in the middle of the screen, and results update with every keystroke. When files are created, renamed or deleted, the index follows along in real time.
+Oil Find is a native macOS file and local AI conversation search tool inspired by Everything on Windows: it maintains a compact in-memory Structure-of-Arrays (SoA) index directly on disk without relying on Spotlight. Press `⇧⌘F` to bring up the panel, see results on every keystroke, and track filesystem changes live via FSEvents.
 
-> **About this Fork (`custom/optimize` branch)**
-> Forked from [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) by **Lin Zhihuang** under the original **MIT License** (see [`LICENSE`](./LICENSE)). Built on top of the open-source free edition, this branch adds the following performance optimizations and workflow enhancements:
->
-> - **Core Search & Hash Engine Optimization**: 64-byte unrolled ARM64 NEON substring search with single-op ASCII folding, exponential/binary `nameOff[]` lookup, fused single-pass C scan/filter/score routines (`sift_scan_score_name`, `sift_filter_score_entries`, `sift_mark_descendant_dirs`, `sift_recent_chunk`), O(N) bucket sort & histogram Top-5000 cutoff for relevance sorting, reusable `ScratchPool`, parallel `recent()`, SIMD-driven anchored regex prefixes, 8-byte SWAR + SplitMix64 + 16-slot prefetched hash builds, and raw-pointer run-copying merge in `MultiSearcher`. Measured on Apple M4 (~47 B/entry unchanged): `buildHash` **7.2× faster**, single-volume high-frequency `a` **10.2× faster** (13.4 ms → 1.3 ms), anchored regex **14.2× faster**, 2.34M-entry multi-volume `a` **10.7× faster**, `kind:image` **8.8× faster**.
-> - **Built-in Right-Hand Preview Pane (`⌘P`)**: Live previews for images, PDFs, syntax-highlighted code/Markdown/configs, folders, archive listings, Quick Look thumbnails, and AI topic transcripts.
-> - **Frecency Boost Ranking**: Boosts frequently and recently opened files with time decay, eliminating main-thread O(N²) stalls when mixing large result sets with AI topics.
-> - **Developer Actions & Saved Searches**: `⌘T` open folder in Terminal (Ghostty / Warp / iTerm2 / Terminal), `⌘E` open in Editor (Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode), `⌘D` bookmark queries, plus enhanced Space/multi-select Quick Look preview.
-> - **Expanded Index Scope & Unicode Matching**: One-click "Everything Full-Disk Mode" plus toggles for `/System/Library/CoreServices/Applications`, Trash/Caches, and mounted `.dmg` images; improved non-ASCII Unicode case folding, symlink `.app` classification, and live Full Disk Access permission sync.
-> - **Expanded Local AI Topic Search**: Adds **Antigravity** and **DeepSeek Harness** local conversation importers alongside Claude Code, Codex, and WorkBuddy, plus archived topic search, Pinyin title matching, `dm:` date filtering, transcript previews, faster `grams` encoding, and cached ISO-8601 parsing.
-> - **Self-Maintained Build Hygiene**: Disables upstream auto-update checks to prevent overwriting local builds; `scripts/install.sh` automatically cleans `build/` and refreshes LaunchServices registrations after installing to `/Applications/Oil Find.app`.
->
-> Build and install from source (macOS 14+ / Apple Silicon with Command Line Tools): run `scripts/install.sh`.
+---
 
-File-name search, connected external drives, and local Claude Code, Codex, and WorkBuddy topic search are free and open source. All searches files and topics together; AI Topics shows conversations only. Searching inside images and documents, and unplugged drives, is part of the paid [Pro](#oil-find-pro) add-on.
+## Upstream vs. This Fork
 
-## Why it's fast
+| Area | Upstream Open-Source (`oil-oil/oil-find`) | This Fork (`custom/optimize`) |
+| --- | --- | --- |
+| Search & Hash Engine | 16B NEON scan + comparison sort + FNV-1a hash | **64B unrolled NEON + single-pass fused C scan/score + O(N) bucket sort + `ScratchPool` + SWAR/SplitMix64 prefetched hash** (**2×–14× faster** on hot queries, same ~47 B/entry RAM) |
+| Multi-Volume & UI Merge | Swift heap merge; heavy merge work on huge result sets | **Raw-pointer run-copying merge**, plus main-thread O(N²) and 180K-dictionary bottleneck fixes |
+| Preview | System Quick Look (`Space` / `⌘Y`) | Enhanced Quick Look (multi-select & empty-field Space) + **Built-in Right-Hand Hybrid Preview Pane (`⌘P`)** (images, PDFs, syntax-highlighted code/Markdown/configs, folders, archives, AI topics) |
+| Ranking | Filename match quality + recency/depth weights | **Adds `FrecencyStore`** to boost frequently & recently opened files with smooth time decay |
+| Developer Actions | Open, Reveal, Copy, Trash | **Adds `⌘T` Open in Terminal, `⌘E` Open in Editor, `⌘D` Saved Queries** |
+| Local AI Topics | Claude Code, Codex, WorkBuddy | **Adds Antigravity & DeepSeek Harness**, plus archived topic search, Pinyin title matching, `dm:` date filtering, and transcript preview |
+| Index Scope | 4 standard scope toggles | **Adds one-click "Everything Full-Disk Mode"** plus toggles for `CoreServices/Applications`, Trash/Caches, and mounted `.dmg` images; improved Unicode folding & symlink `.app` handling |
+| Updates & Local Install | Daily upstream update checks | **Upstream auto-update check disabled** to avoid overwriting local builds; `scripts/install.sh` **auto-cleans `build/` and LaunchServices duplicates** |
 
-- **File names live in one contiguous block of memory.** Hundreds of thousands of names are stored column by column and scanned front to back, with no per-file objects.
-- **Matching runs in C with NEON.** Character comparisons use Apple silicon's vector instructions in batches.
-- **Each keystroke narrows the last result.** Typing one more character only searches what already matched.
-- **Only changes get updated.** FSEvents reports what changed and the index is updated incrementally. After a restart, Oil Find catches up from where it left off.
+---
 
-Measured on an Apple M5 with 24 GB of memory, using the command-line tool in this repository. Each query ran 20 times; the table shows the median.
+## Key Enhancements in This Fork
 
-| Index scope | Files | Indexing | Resident memory | `readme` | `wd` (pinyin) | `kind:image` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Default | 850K | 3.0 s | 45 MB | 0.6 ms | 0.3 ms | 3.9 ms |
-| Whole disk | 7.5M | 27.2 s | 343 MB | 8.1 ms | 3.4 ms | 3.8 ms |
+### 1. Core Search & Hash Engine Optimizations
+- **64-Byte Unrolled ARM64 NEON & Single-Op Folding** (`Sources/COilFind/coilfind.c`): Unrolls `sift_find` to 64 bytes/iteration and folds ASCII case-insensitively with a single `vorrq_u8(v, 0x20)` (zero folding for non-letter bytes).
+- **Exponential Gallop + Binary Search on `nameOff[]`**: Avoids linearly scanning megabytes of offset entries for sparse matches.
+- **Single-Pass Fused C Routines**: Adds `sift_scan_score_name`, `sift_filter_score_entries`, `sift_mark_descendant_dirs`, and `sift_recent_chunk` to score directly from the matched offset and emit score histograms in one pass.
+- **O(N) Bucket Sort & Histogram Top-5000**: Replaces per-chunk comparison sorts and single-threaded heap merges with a 4096-bucket counting sort (parallel scatter for large hit sets) and histogram-guided Top-5000 cutoff.
+- **Zero-Churn `ScratchPool` & Parallel Paths**: Reuses worker scratch buffers across queries, parallelizes empty-query `recent()`, routes anchored regex prefixes (`^IMG_\d+`) through the SIMD driver, and accelerates `MultiSearcher` with raw-pointer run copying.
+- **SWAR + SplitMix64 Prefetched Hash**: Fixes FNV-1a top-bit collisions under linear probing and adds 16-slot software prefetching to `sift_build_hash`.
 
-The default scope leaves out dependency folders, app and package internals, Library and system folders. You can turn each of them on in Settings. A single letter matches the most files and is the slowest case: about 11 ms in the default scope and about 58 ms for the whole disk.
+### 2. Workflow & Feature Additions
+- **Built-in Hybrid Preview Pane (`⌘P`)** (`Sources/OilFindApp/PreviewPane.swift`): Live previews for images (with pixel dimensions), PDFs (first page + page count), syntax-highlighted code/Markdown/configs, folders, ZIP/TAR archive contents, Quick Look thumbnails, and AI conversation transcripts.
+- **Frecency Boost** (`Sources/OilFindCore/FrecencyStore.swift`, `SearchPresentation.swift`): Boosts frequently and recently opened paths using half-life decay while reordering only the top 300 prefix without copying the tail.
+- **Developer Shortcuts** (`Sources/OilFindApp/DeveloperActions.swift`): `⌘T` opens the folder in Terminal (auto-detecting Ghostty, Warp, iTerm2, Terminal); `⌘E` opens selected items in an editor (Antigravity, Cursor, VS Code, Zed, Windsurf, Xcode).
+- **Saved Searches (`⌘D`)** (`Sources/OilFindApp/SavedSearches.swift`): Pin/unpin frequent queries into the search field's history menu.
+- **Expanded Local AI Topic Importers** (`Sources/OilFindApp/AITopics/`): Adds `AntigravityTopicImporter` and `HarnessTopicImporter` (DeepSeek Harness), archived topic toggle, Pinyin title matching, `dm:` date filtering, allocation-free `grams` hex encoding, cached `ISO8601DateFormatter`, and safe handling of half-written JSONL lines.
+- **Expanded Index Scopes & Live FDA Sync**: Adds one-click "Everything Full-Disk Mode", `/System/Library/CoreServices/Applications`, Trash/Caches, and mounted `.dmg` toggles, plus automatic Full Disk Access permission re-check when invoking the panel.
 
-## Search syntax
+---
 
-| Type | Meaning |
+## Benchmarks
+
+Measured on the same **Apple M4 (10-core)** using `oilfind-cli` Release builds (single-volume: real 344K-entry index; multi-volume: 344K startup + two 1M external drives = 2.34M entries; 20 runs each; memory stays unchanged at **~47 bytes/entry**):
+
+### Single Volume (~344K real entries)
+| Workload | Upstream (median / p95) | This Fork (median / p95) | Speedup |
+| --- | ---: | ---: | ---: |
+| `buildHash` | 53.59 ms | **7.45 ms** | **7.2×** |
+| `a` (180K hits) | 13.43 / 19.99 ms | **1.32 / 1.59 ms** | **10.2×** |
+| `e` (64K hits) | 5.19 / 6.45 ms | **1.32 / 1.51 ms** | **3.9×** |
+| `re` (12.5K hits) | 0.98 / 1.11 ms | **0.28 / 0.37 ms** | **3.5×** |
+| `kind:image` (8K hits) | 0.28 / 0.28 ms | **0.11 / 0.12 ms** | **2.7×** |
+| `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.11 ms** | **14.2×** |
+| `(empty)` recent | 0.53 / 0.59 ms | **0.24 / 0.27 ms** | **2.2×** |
+| `typing readme` | 3.61 / 3.72 ms | **1.58 / 2.38 ms** | **2.3×** |
+
+### Multi-Volume (2.34M entries)
+| Workload | Upstream (median / p95) | This Fork (median / p95) | Speedup |
+| --- | ---: | ---: | ---: |
+| `a` (184K hits) | 18.66 / 19.52 ms | **1.74 / 2.01 ms** | **10.7×** |
+| `kind:image` (108K hits) | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
+| `item` (2.00M hits) | 24.10 / 24.69 ms | **7.34 / 7.56 ms** | **3.3×** |
+| `readme` (2.4K hits) | 0.90 / 1.03 ms | **0.48 / 0.65 ms** | **1.9×** |
+
+---
+
+## Search Syntax & Keyboard Shortcuts
+
+### Search Syntax
+| Input | Meaning |
 | --- | --- |
-| `wd`, `wendang` | Pinyin initials or full pinyin, finds 文档 |
-| `foo bar` | Contains both foo and bar |
-| `foo \| bar` | Contains foo or bar |
-| `readme !node_modules` | Contains readme, not inside node_modules |
-| `*.png` | Wildcards match the whole name |
-| `~/Desktop/ png` | Only under the Desktop |
-| `ext:pdf;docx`, `ext:pdf,docx` | By extension; separate multiple types with a semicolon or comma |
-| `noext:` | Files without an extension, such as `Makefile` or `.env` |
-| `kind:image` | By kind: folder, app, doc, image, video, audio, code, archive |
-| `file:`, `folder:` | Files only, or folders only |
-| `size:>10mb`, `size:1mb..5mb` | By size |
-| `dm:today`, `dm:week`, `dm:2026-10-01` | By modification date |
-| `regex:^IMG_\d+` | Regular expressions |
+| `wd`, `wendang` | Pinyin initials or full pinyin (filenames and AI topic titles) |
+| `foo bar` / `foo \| bar` | Contains both (AND) / contains either (OR) |
+| `readme !node_modules` | Exclude matching names or ancestor folders |
+| `*.png` / `~/Desktop/ png` | Wildcards / restrict to directory subtree |
+| `ext:pdf,docx` / `noext:` | By extension / files without an extension |
+| `kind:image` / `file:` / `folder:` | Filter by kind (`folder`, `app`, `doc`, `image`, `video`, `audio`, `code`, `archive`) |
+| `size:>10mb` / `dm:today` | Filter by size / modification date (`dm:7d`, `dm:week`, `dm:2026-10-01`) |
+| `regex:^IMG_\d+` / `case:README` | Regular expression / case-sensitive match |
 
-You can paste paths straight from a terminal or editor: `file://` URLs, quoted or escaped paths and paths ending in `:line:column` all work. Press ⌘/ in the search field for a syntax reference.
-
-## Keyboard
-
+### Keyboard Shortcuts
 | Key | Action |
 | --- | --- |
-| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> | Open search (configurable in Settings) |
-| <kbd>Return</kbd> | Open |
-| <kbd>⌘</kbd><kbd>Return</kbd> | Show in Finder |
-| <kbd>Space</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look (Space after selecting a result) |
-| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy file, copy path, copy name |
-| <kbd>⌘</kbd><kbd>⌫</kbd> | Move to Trash |
-| <kbd>Tab</kbd> / <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> | Switch kind |
-| <kbd>⌘</kbd><kbd>K</kbd> | Clear the search and keep typing |
-| <kbd>⌘</kbd><kbd>/</kbd> | Syntax reference |
+| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> | Toggle search panel (configurable in Settings) |
+| <kbd>Return</kbd> / <kbd>⌘</kbd><kbd>Return</kbd> | Open / Reveal in Finder |
+| <kbd>⌘</kbd><kbd>P</kbd> | **Toggle built-in Preview Pane** (added in this fork) |
+| <kbd>⌘</kbd><kbd>T</kbd> / <kbd>⌘</kbd><kbd>E</kbd> | **Open folder in Terminal / Open in Editor** (added in this fork) |
+| <kbd>⌘</kbd><kbd>D</kbd> | **Bookmark / unbookmark current query** (added in this fork) |
+| <kbd>Space</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look preview (supports multi-select & empty-field Space) |
+| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy file(s) / Copy path(s) / Copy name(s) |
+| <kbd>⌘</kbd><kbd>⌫</kbd> | Move to Trash (supports Shift multi-select batch trash) |
+| <kbd>Tab</kbd> / <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> | Switch file kind or AI Topics filter |
+| <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> | Clear search / Syntax reference |
 
-You can also drag results into other apps. Right-click a folder and choose Search in This Folder to continue searching inside it. The last 10 queries stay on this Mac; use the clock button in the search field to reuse or clear them.
+---
 
-## Oil Find Pro
+## Build & Install
 
-The free version is open source and free forever. Pro is a closed-source paid add-on on top of it: pay once, with a 7-day free trial.
-
-| | Free | Pro |
-| --- | :---: | :---: |
-| Search by file name: pinyin, wildcards, regex, filters by kind, size and date | ✓ | ✓ |
-| Local AI topics: Claude Code, desktop Code sessions, Codex, and WorkBuddy | ✓ | ✓ |
-| Live updates, Quick Look, drag and drop, full keyboard control | ✓ | ✓ |
-| Excluded folders and file types, in-app updates | ✓ | ✓ |
-| External drives: indexed when plugged in, kept up to date | ✓ | ✓ |
-| External drives stay searchable when unplugged | | ✓ |
-| Image content: text and objects in screenshots and photos | | ✓ |
-| Document content: PDF, Word, PowerPoint, Excel, Pages, Markdown and more | | ✓ |
-| Source code | Open source, MIT | Closed source |
-| Price | Free | $9.99 once (¥49 in mainland China) |
-
-Pro and the free version are the same download:
-
-- After downloading from Releases or the website, every free feature works right away and never expires, with no activation.
-- To use Pro, open the Oil Find Pro section in Settings and click Start 7-Day Free Trial, or enter a license key. When a trial ends, only Pro features turn off.
-- Building from source gives you the free version, without Pro.
-- Images and documents are processed on your Mac and never uploaded.
-
-Buy it or read more at [find.oiloil.org/en/pro](https://find.oiloil.org/en/pro).
-
-## Install
-
-1. Download `Oil-Find.zip` from [Releases](https://github.com/oil-oil/oil-find/releases/latest), unzip it and drag Oil Find into Applications.
-2. Open Oil Find normally. Releases are signed with Developer ID and notarized by Apple. Because the signing identity changed, macOS may ask you to grant Full Disk Access again.
-3. Press ⇧⌘F and start typing.
-4. Optional: grant Full Disk Access to also search mail attachments and other apps' data. Oil Find works fine without it.
-
-When a new version is out, Oil Find tells you; click Update and Restart. You can turn off automatic checks in Settings.
-
-The download includes Pro, but you can keep using Oil Find for free without activating it. See [Oil Find Pro](#oil-find-pro) above for the difference.
-
-To uninstall, quit Oil Find and delete Oil Find from Applications and `~/Library/Application Support/Oil Find`.
-
-## Build from source
-
-Requires macOS 14 and Swift 5.10 or later (Xcode 15.3 or newer).
+Requires **macOS 14+**, **Apple silicon**, and **Xcode Command Line Tools** (full Xcode is not required to build or install; full Xcode is only needed to run `swift test`):
 
 ```sh
-git clone https://github.com/oil-oil/oil-find.git
+git clone -b custom/optimize https://github.com/mali20040111/oil-find.git
 cd oil-find
-swift test
-scripts/build-app.sh   # builds build/Oil Find.app
-scripts/install.sh     # builds and installs into Applications
+scripts/install.sh     # builds Release, installs /Applications/Oil Find.app, and cleans build/
 ```
 
-Building from source gives you the free version, without Pro. Your own builds are ad-hoc signed, so you need to grant Full Disk Access again after each rebuild.
+- **Keep Full Disk Access across rebuilds**: By default, local builds use ad-hoc signing so macOS may re-prompt for Full Disk Access after rebuilding. Run `scripts/create-signing-cert.sh` once to create a local self-signed certificate that preserves permissions across `scripts/install.sh` updates.
+- **Run benchmarks**:
+  ```sh
+  .build/release/oilfind-cli bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  .build/release/oilfind-cli multi-bench --db "$HOME/Library/Application Support/Oil Find/index.oilfind"
+  ```
+- **Uninstall**: Quit Oil Find and delete `/Applications/Oil Find.app` and `~/Library/Application Support/Oil Find`.
 
-## Privacy
+---
 
-- File-name search reads names, sizes, and modification dates. Local AI topic search reads locally saved titles and conversation text from Claude Code, Codex, and WorkBuddy, without uploading them. Pro image or document search reads those files on your Mac and keeps the results there too.
-- The index stays on your Mac in `~/Library/Application Support/Oil Find/`.
-- A daily update check fetches one version file and sends no device or usage data. You can turn it off in Settings.
-- With Pro, the license is verified online once a day. Only the license key, a device identifier and the device name are sent.
+## Privacy & Limits
 
-## Current limits
+- **100% Local**: File indexes, frecency history, and local AI topic indexes (Claude Code, Codex, WorkBuddy, Antigravity, DeepSeek Harness) are stored strictly in `~/Library/Application Support/Oil Find/` with zero uploads. Upstream update checks are disabled in this fork.
+- **Limits**: Apple silicon and macOS 14+ only; network volumes are not indexed; unplugged external drive search and image/document content search belong to the upstream closed-source Pro edition ([oil-oil/oil-find](https://github.com/oil-oil/oil-find)).
 
-- Apple silicon and macOS 14 or later only.
-- Network volumes aren't supported.
-- After you unplug an external drive, the free version can't search its files; Pro can.
-- AI topic search covers locally saved Claude Code, Claude desktop Code sessions, Codex, and WorkBuddy conversations. Regular Claude web chats, WorkBuddy cloud content not saved locally, and archived or deleted WorkBuddy sessions, temporary WorkBuddy Quick Asks, and WorkBuddy subagent sessions are excluded. Pro also searches text inside images and documents.
-
-## Project layout
+## Project Layout
 
 | Folder | Contents |
 | --- | --- |
-| `Sources/COilFind` | C: batched directory reads, name comparison, search scoring |
-| `Sources/OilFindCore` | Scanning, indexing, queries, live updates, persistence, app updates |
-| `Sources/OilFindApp` | The AppKit app and Settings |
-| `Sources/OilFind` | The app's entry point |
-| `Sources/oilfind-cli` | Command-line tool for benchmarks and troubleshooting |
-| `site` | The website, [find.oiloil.org](https://find.oiloil.org/en) |
+| `Sources/COilFind` | C: 64B NEON search, fused scoring, `getattrlistbulk` reads, SWAR hash, Bloom filter |
+| `Sources/OilFindCore` | Scanner, SoA index, query parser, O(N) bucket-sort searcher, FSEvents updater, persistence, `FrecencyStore` |
+| `Sources/OilFindApp` | AppKit UI, `PreviewPane`, `DeveloperActions`, `SavedSearches`, Settings, and `AITopics/` |
+| `Sources/OilFind` | App entry point |
+| `Sources/oilfind-cli` | CLI scanner, query tester, and single/multi-volume benchmark tool |
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the index design and [AGENTS.md](./AGENTS.md) for development conventions.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [docs/AI_TOPICS.md](./docs/AI_TOPICS.md), and [AGENTS.md](./AGENTS.md) for architecture and development conventions.
 
-## Contributing
+## License & Credits
 
-Issues and pull requests are welcome. The project does one thing, file search, so improvements to matching, ranking, indexing, performance and the interface are all in scope. Pro features (image and document content, searching unplugged drives) are maintained in a private repository, and pull requests that implement them won't be merged.
-
-## License
-
-The code in this repository is licensed under [MIT](./LICENSE). The Pro module isn't in this repository and isn't open source; the builds on Releases and the website include it.
+- Licensed under the [**MIT License**](./LICENSE) (`Copyright (c) 2026 Lin Zhihuang`).
+- Huge thanks to **Lin Zhihuang** for creating and open-sourcing [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find).

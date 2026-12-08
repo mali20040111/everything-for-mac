@@ -110,10 +110,11 @@ enum Snapshot {
             try write(view: view, appearance: window.appearance, output: output)
             return
         }
-        let topics = values["--topic-index"] == nil ? AITopicManager() : AITopicManager(detectProviders: { Set(AITopicProvider.allCases) })
+        let topicURL = values["--topic-index"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
+        let topics = topicURL == nil ? AITopicManager() : AITopicManager(url: topicURL, detectProviders: { Set(AITopicProvider.allCases) })
         let topicSearch: AITopicSearchProvider?
-        if let path = values["--topic-index"] {
-            topics.installSnapshot(url: URL(fileURLWithPath: NSString(string: path).expandingTildeInPath))
+        if let topicURL {
+            topics.installSnapshot(url: topicURL)
             topicSearch = AITopicSearchProvider(manager: topics)
         } else { topicSearch = nil }
         if state == "settings" {

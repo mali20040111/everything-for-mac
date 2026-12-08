@@ -61,7 +61,7 @@ private struct DriverNeedle {
 }
 
 private enum AtomTag: UInt8 {
-    case name, path, glob, regex, ext, noExtension, kind, filesOnly, foldersOnly, fileName, folderName, size, modified, depth, nameLength, parent, wholeWord, wholeName
+    case name, path, glob, regex, ext, noExtension, kind, filesOnly, foldersOnly, fileName, folderName, kindName, size, modified, depth, nameLength, parent, wholeWord, wholeName
 }
 private struct HotAtom {
     var tag: AtomTag
@@ -569,6 +569,7 @@ public enum Searcher {
                 case .foldersOnly: hot.tag = .foldersOnly
                 case .fileName(let n): hot.tag = .fileName; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
                 case .folderName(let n): hot.tag = .folderName; hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
+                case .kindName(let k, let n): hot.tag = .kindName; hot.lower = UInt64(k); hot.bytes = plan.bytes(n); hot.length = n.count; hot.ascii = n.allSatisfy { $0 < 128 }
                 case .size(let r): hot.tag = .size; hot.lower = r.lowerBound; hot.upper = r.upperBound
                 case .modified(let r): hot.tag = .modified; hot.lower = UInt64(r.lowerBound); hot.upper = UInt64(r.upperBound)
                 case .depth(let r): hot.tag = .depth; hot.lower = UInt64(r.lowerBound); hot.upper = UInt64(r.upperBound)
@@ -1012,6 +1013,10 @@ public enum Searcher {
             return AtomMatch(matched: match.0, baseScore: match.1, needleLength: match.2)
         case .fileName, .folderName:
             if (atom.tag == .fileName) == (store.kind[i] == 1) { return .miss }
+            let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: false, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scoreNeeded: scoreNeeded)
+            return AtomMatch(matched: match.0, baseScore: match.1, needleLength: match.2)
+        case .kindName:
+            if store.kind[i] != UInt8(atom.lower) { return .miss }
             let match = matchNameHot(name, needle: UnsafeBufferPointer(start: atom.bytes, count: atom.length), cs: false, ascii: atom.ascii, id: id, pinyin: options.pinyin, store: store, scoreNeeded: scoreNeeded)
             return AtomMatch(matched: match.0, baseScore: match.1, needleLength: match.2)
         case .path:

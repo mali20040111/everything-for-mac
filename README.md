@@ -57,7 +57,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 ### 2. Real-Time Syntax Highlighting, Ghost Autocomplete & Extended Filters
 - **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filter names, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
 - **Inline Ghost Autocomplete**: Suggests completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
-- **Everything-Style Extended Syntax**: Supports `depth:`, `len:`, `parent:`, `ww:`/`wholeword:`, `wfn:`/`wholefilename:`, and inclusive `size:>=`/`<=` alongside `ext:`, `noext:`, `kind:`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
+- **Everything-Style Extended Syntax**: Supports category shorthands (`music:`, `audio:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`, `dir:`, with optional inline keywords like `music:bach` or `video:demo`) alongside `file:`, `folder:`, `ext:`, `noext:`, `kind:`, `depth:`, `len:`, `parent:`, `ww:`/`wholeword:`, `wfn:`/`wholefilename:`, inclusive `size:>=`/`<=`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
 - **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (Newest / Oldest)`, or `Size (Largest / Smallest)` with a live direction indicator — works on both empty and filtered queries.
 
 ### 3. Built-in Hybrid Preview Pane & Developer Workflow
@@ -71,6 +71,13 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 - **Clean Platform Browsing View**: Empty query in the AI Topics tab displays a tidy per-platform list — single-click, double-click, `↵`, or `→` to browse a platform's conversations (`←` / `Esc` to go back); type immediately for instant cross-platform full-text search.
 - **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
 - **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/ai-topics-en-dark.png">
+    <img src="./assets/readme/ai-topics-en-light.png" width="100%" alt="Mac Everything AI Topics view browsing local conversations across platforms with live Preview Pane">
+  </picture>
+</p>
 
 ### 5. Built-in MCP Server (`maceverything-mcp`)
 - Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/maceverything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Mac Everything/ipc.sock`).
@@ -132,7 +139,9 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 | `foo bar` / `foo \| bar` / `!node_modules` | AND / OR / exclude matching names or ancestor folders |
 | `*.png` / `~/Desktop/ png` | Wildcards / restrict to directory subtree |
 | `ext:pdf,docx` / `noext:` | By extension / files without an extension |
-| `kind:code` / `file:` / `folder:` | Filter by kind (`folder`, `app`, `doc`, `image`, `video`, `audio`, `code`, `archive`) |
+| `file:` / `folder:` / `dir:` | Files only (`file:report`) / folders only (`folder:src`, `dir:`) |
+| `music:` / `video:` / `application:` | Category shorthands (`audio:`, `music:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`) — works standalone (`music:`) or inline (`music:bach`) |
+| `kind:code` | Filter by kind (`folder`, `app`, `doc`, `image`, `video`, `audio`, `code`, `archive`, plus aliases like `kind:music`) |
 | `size:>=10mb` / `dm:7d` | Size (`>`, `>=`, `<`, `<=`, `..`) / modified date (`dm:today`, `dm:week`, `dm:2026-10-01`) |
 | `depth:<=3` / `len:>20` | Directory depth / filename byte length |
 | `parent:Sources` | Direct parent folder name match |

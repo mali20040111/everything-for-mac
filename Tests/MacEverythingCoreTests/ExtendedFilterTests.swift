@@ -81,4 +81,44 @@ final class ExtendedFilterTests: XCTestCase {
         XCTAssertEqual(store.name(try XCTUnwrap(nameAsc.items.first)), "a.txt")
         XCTAssertEqual(store.name(try XCTUnwrap(nameDesc.items.first)), "very_long_filename_here.md")
     }
+
+    func testCategoryShorthandFiltersAndOrNegation() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("maceverything-kind-shorthands-\(UUID().uuidString)")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root.appendingPathComponent("Music"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Demo.app"), withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: root.appendingPathComponent("Music/bach.mp3"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("Music/jazz.flac"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("clip.mp4"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("cover.png"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("notes.pdf"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("main.swift"))
+        try Data("a".utf8).write(to: root.appendingPathComponent("release.zip"))
+
+        let config = IndexConfig(rootPath: root.path)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+
+        XCTAssertEqual(hitNames("music:", in: store), ["bach.mp3", "jazz.flac"])
+        XCTAssertEqual(hitNames("audio:", in: store), ["bach.mp3", "jazz.flac"])
+        XCTAssertEqual(hitNames("music:bach", in: store), ["bach.mp3"])
+        XCTAssertEqual(hitNames("video:", in: store), ["clip.mp4"])
+        XCTAssertEqual(hitNames("video:clip", in: store), ["clip.mp4"])
+        XCTAssertEqual(hitNames("application:", in: store), ["Demo.app"])
+        XCTAssertEqual(hitNames("app:demo", in: store), ["Demo.app"])
+        XCTAssertEqual(hitNames("exe:", in: store), ["Demo.app"])
+        XCTAssertEqual(hitNames("image:", in: store), ["cover.png"])
+        XCTAssertEqual(hitNames("pic:cov", in: store), ["cover.png"])
+        XCTAssertEqual(hitNames("doc:", in: store), ["notes.pdf"])
+        XCTAssertEqual(hitNames("document:not", in: store), ["notes.pdf"])
+        XCTAssertEqual(hitNames("code:", in: store), ["main.swift"])
+        XCTAssertEqual(hitNames("archive:", in: store), ["release.zip"])
+        XCTAssertEqual(hitNames("zip:rel", in: store), ["release.zip"])
+        XCTAssertEqual(hitNames("dir:", in: store), ["Music"])
+        XCTAssertEqual(hitNames("music:bach | video:clip", in: store), ["bach.mp3", "clip.mp4"])
+        XCTAssertEqual(hitNames("kind:music", in: store), ["bach.mp3", "jazz.flac"])
+        XCTAssertEqual(hitNames("kind:application", in: store), ["Demo.app"])
+        XCTAssertEqual(Presentation.highlightRanges(name: "bach.mp3", query: Query.parse("music:bach")), [NSRange(location: 0, length: 4)])
+    }
 }

@@ -6,7 +6,15 @@ enum QuerySyntaxHighlighter {
     struct Token { let range: NSRange; let kind: TokenKind }
 
     static let knownFilters: Set<String> = [
-        "ext", "noext", "kind", "file", "folder", "size", "dm",
+        "ext", "noext", "kind", "file", "folder", "dir",
+        "app", "application", "exe",
+        "doc", "document",
+        "image", "img", "pic", "picture", "photo",
+        "video", "movie",
+        "audio", "music",
+        "code",
+        "archive", "zip",
+        "size", "dm",
         "path", "case", "regex", "depth", "len", "parent",
         "ww", "wholeword", "wfn", "wholefilename"
     ]
@@ -14,7 +22,14 @@ enum QuerySyntaxHighlighter {
     static let completionKeywords: [String] = [
         "ext:", "noext:",
         "kind:code", "kind:folder", "kind:app", "kind:doc", "kind:image", "kind:video", "kind:audio", "kind:archive",
-        "file:", "folder:",
+        "file:", "folder:", "dir:",
+        "app:", "application:", "exe:",
+        "music:", "audio:",
+        "video:", "movie:",
+        "image:", "pic:", "photo:",
+        "doc:", "document:",
+        "code:",
+        "archive:", "zip:",
         "size:>10mb", "size:<1mb", "size:>",
         "dm:today", "dm:yesterday", "dm:week", "dm:month", "dm:7d",
         "path:", "parent:",

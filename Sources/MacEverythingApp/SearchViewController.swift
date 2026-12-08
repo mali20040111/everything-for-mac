@@ -681,7 +681,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 files = hits.isEmpty ? SearchPresentation(found) : SearchPresentation(found).supplement(hits, options: options)
             } else { throw SnapshotError.failed("Cannot search snapshot index") }
             let began = CFAbsoluteTimeGetCurrent()
-            let items = additionalOnly || options.kind == nil ? try additionalSearchProvider?.prepareSearch(query, isCancelled: { false })() ?? [] : []
+            let items = additionalOnly || options.kind == nil ? try additionalSearchProvider?.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: { false })() ?? [] : []
             diagnostics = query.diagnostics; present(files.including(items, options: options, elapsedMs: (CFAbsoluteTimeGetCurrent() - began) * 1000), selection: selection); return
         }
         if let store, let supplementaryProvider {

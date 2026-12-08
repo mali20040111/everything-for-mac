@@ -59,8 +59,22 @@ public struct Query {
         return source
     }
     public static let kindNames = ["folder", "app", "doc", "image", "video", "audio", "code", "archive"]
+    private static let kindAliases: [String: UInt8] = [
+        "dir": 1,
+        "application": 2, "exe": 2,
+        "document": 3,
+        "img": 4, "pic": 4, "picture": 4, "photo": 4,
+        "movie": 5,
+        "music": 6,
+        "zip": 8
+    ]
+    static func namedKindValue(_ value: String) -> UInt8? {
+        let lower = value.lowercased()
+        if let i = kindNames.firstIndex(of: lower) { return UInt8(i + 1) }
+        return kindAliases[lower]
+    }
     public static func kindValue(_ value: String) -> UInt8? {
-        if let i = kindNames.firstIndex(of: value.lowercased()) { return UInt8(i + 1) }
+        if let named = namedKindValue(value) { return named }
         if let n = UInt8(value), n <= 8 { return n }
         return nil
     }
@@ -76,6 +90,7 @@ public struct Query {
                 switch alts[0].matcher {
                 case .fileName(let n): needle = n; filter = .filesOnly
                 case .folderName(let n): needle = n; filter = .foldersOnly
+                case .kindName(let k, let n): needle = n; filter = .kind(k)
                 default: clauses.append(Clause(alternatives: alts)); alts = []; return
                 }
                 clauses.append(Clause(alternatives: [Atom(negated: false, matcher: filter)]))
@@ -175,6 +190,7 @@ public enum Matcher {
     case foldersOnly
     case fileName([UInt8])
     case folderName([UInt8])
+    case kindName(UInt8, [UInt8])
     case size(ClosedRange<UInt64>)
     case modified(ClosedRange<UInt32>)
     case depth(ClosedRange<UInt8>)
@@ -197,10 +213,24 @@ private func parseMatcher(_ body: String, now: Date, home: String, diagnostic: i
             if !parts.isEmpty { return .ext(Set(parts)) }
         case "noext": if value.isEmpty { return .noExtension }
         case "kind":
-            if let i = Query.kindNames.firstIndex(of: value.lowercased()) { return .kind(UInt8(i + 1)) }
+            if let k = Query.namedKindValue(value) { return .kind(k) }
             diagnostic = QueryDiagnostic(kind: .kind)
         case "file": return value.isEmpty ? .filesOnly : .fileName(Array(value.lowercased().utf8))
-        case "folder": return value.isEmpty ? .foldersOnly : .folderName(Array(value.lowercased().utf8))
+        case "folder", "dir": return value.isEmpty ? .foldersOnly : .folderName(Array(value.lowercased().utf8))
+        case "app", "application", "exe":
+            return value.isEmpty ? .kind(2) : .kindName(2, Array(value.lowercased().utf8))
+        case "doc", "document":
+            return value.isEmpty ? .kind(3) : .kindName(3, Array(value.lowercased().utf8))
+        case "image", "img", "pic", "picture", "photo":
+            return value.isEmpty ? .kind(4) : .kindName(4, Array(value.lowercased().utf8))
+        case "video", "movie":
+            return value.isEmpty ? .kind(5) : .kindName(5, Array(value.lowercased().utf8))
+        case "audio", "music":
+            return value.isEmpty ? .kind(6) : .kindName(6, Array(value.lowercased().utf8))
+        case "code":
+            return value.isEmpty ? .kind(7) : .kindName(7, Array(value.lowercased().utf8))
+        case "archive", "zip":
+            return value.isEmpty ? .kind(8) : .kindName(8, Array(value.lowercased().utf8))
         case "size": if let range = parseSize(value) { return .size(range) }; diagnostic = QueryDiagnostic(kind: .size)
         case "dm": if let range = parseDate(value, now: now) { return .modified(range) }; diagnostic = QueryDiagnostic(kind: .date)
         case "depth":

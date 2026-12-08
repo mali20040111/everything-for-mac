@@ -57,7 +57,7 @@
 ### 2. 搜索栏实时语法高亮、Ghost 补全与扩展过滤
 - **无损 Undo 栈的实时语法高亮**（`Sources/MacEverythingApp/SearchField.swift`）：实时区分着色过滤器（紫）、参数（蓝）、引号短语（橙）与逻辑符（红），不影响 `⌘Z` 撤销。
 - **行内 Ghost 灰字补全**：综合收藏查询、历史记录与语法关键字给出行内预测，按 `Tab` 或行尾 `→` 一键采纳。
-- **Everything 风格扩展语法**：在原有 `ext:`、`noext:`、`kind:`、`dm:`、`regex:`、`case:`、通配符与路径子树基础上，新增 `depth:`、`len:`、`parent:`、`ww:`/`wholeword:`、`wfn:`/`wholefilename:` 以及 `size:>=`/`<=`。
+- **Everything 风格扩展语法**：支持全套分类快捷前缀（`music:`、`audio:`、`video:`、`movie:`、`image:`、`pic:`、`photo:`、`doc:`、`document:`、`app:`、`application:`、`exe:`、`code:`、`archive:`、`zip:`、`dir:`，均支持单独筛选如 `music:` 或内联关键字如 `music:bach`），以及 `file:`、`folder:`、`ext:`、`noext:`、`kind:`、`depth:`、`len:`、`parent:`、`ww:`/`wholeword:`、`wfn:`/`wholefilename:`、`size:>=`/`<=`、`dm:`、`regex:`、`case:`、通配符与路径子树。
 - **显式正序 / 倒序排序**：排序菜单清晰列出 `名称（A→Z / Z→A）`、`修改时间（最新 / 最早）`、`大小（从大到小 / 从小到大）`，按钮实时显示方向箭头，**空搜索框与关键字检索下均即时生效**。
 
 ### 3. 内置混合预览窗格与开发者效率动作
@@ -71,6 +71,13 @@
 - **平台分组直达视图**：在「AI 话题」标签空查询时按已安装平台分组展示——单击、双击、`↵` 或 `→` 立刻进入该平台对话列表（`←` / `Esc` 返回）；直接输入关键字即可跨平台全文秒搜。
 - **未安装严格隐藏**：本机未安装且无缓存话题的 AI 工具绝不在设置页、AI 话题页或 MCP 中显示。
 - **可靠只读同步**：支持拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/ai-topics-zh-dark.png">
+    <img src="./assets/readme/ai-topics-zh-light.png" width="100%" alt="Mac Everything 本地 AI 话题视图：按平台分组浏览历史对话并实时预览内容">
+  </picture>
+</p>
 
 ### 5. 内置本地 MCP Server（`maceverything-mcp`）
 - 随应用打包的零依赖标准 MCP stdio 服务（`Everything.app/Contents/MacOS/maceverything-mcp`），通过仅当前用户可读写的 Unix Socket（`0600`，`~/Library/Application Support/Mac Everything/ipc.sock`）通信。
@@ -132,7 +139,9 @@
 | `foo bar` / `foo \| bar` / `!node_modules` | 同时包含（AND） / 包含其一（OR） / 排除名称或上级目录 |
 | `*.png` / `~/Desktop/ png` | 通配符 / 限定目录子树 |
 | `ext:pdf,docx` / `noext:` | 按扩展名 / 无扩展名文件 |
-| `kind:code` / `file:` / `folder:` | 按类型筛选（folder、app、doc、image、video、audio、code、archive） |
+| `file:` / `folder:` / `dir:` | 仅文件（`file:report`） / 仅文件夹（`folder:src`、`dir:`） |
+| `music:` / `video:` / `application:` | 分类快捷前缀（`audio:`、`music:`、`video:`、`movie:`、`image:`、`pic:`、`photo:`、`doc:`、`document:`、`app:`、`application:`、`exe:`、`code:`、`archive:`、`zip:`），支持单独筛选（`music:`）或接关键词（`music:bach`） |
+| `kind:code` | 按类型筛选（`folder`、`app`、`doc`、`image`、`video`、`audio`、`code`、`archive`，并支持 `kind:music` 等别名） |
 | `size:>=10mb` / `dm:7d` | 按大小（`>`、`>=`、`<`、`<=`、`..`） / 按修改时间（`dm:today`、`dm:week`、`dm:2026-10-01`） |
 | `depth:<=3` / `len:>20` | 按目录深度 / 文件名字节长度筛选 |
 | `parent:Sources` | 匹配直接父目录名称 |

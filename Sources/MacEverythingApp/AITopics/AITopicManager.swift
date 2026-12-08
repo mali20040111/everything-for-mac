@@ -493,6 +493,9 @@ final class AITopicManager: ObservableObject {
     #if DEBUG
     func installSnapshot(url: URL) {
         snapshot = true; enabled = true
+        let all = Set(AITopicProvider.allCases)
+        installedProviders = all; enabledProviders = all
+        locked { selectedProviders = all }
         readerQueue.sync { reader = try? AITopicIndex(url: url, readOnly: true) }
     }
     #endif

@@ -25,7 +25,7 @@ public enum Presentation {
                 switch atom.matcher {
                 case .name(let needle, let caseSensitive):
                     literals.append((String(decoding: needle, as: UTF8.self), caseSensitive))
-                case .fileName(let needle), .folderName(let needle), .wholeWord(let needle), .wholeName(let needle):
+                case .fileName(let needle), .folderName(let needle), .kindName(_, let needle), .wholeWord(let needle), .wholeName(let needle):
                     literals.append((String(decoding: needle, as: UTF8.self), false))
                 case .glob(let pattern, _):
                     literals += String(decoding: pattern, as: UTF8.self)

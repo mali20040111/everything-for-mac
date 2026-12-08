@@ -102,7 +102,7 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                 case .modified(let range):
                     hasSyntax = true
                     modifiedRanges.append(range)
-                case .fileName(let bytes), .folderName(let bytes), .wholeWord(let bytes), .wholeName(let bytes):
+                case .fileName(let bytes), .folderName(let bytes), .kindName(_, let bytes), .wholeWord(let bytes), .wholeName(let bytes):
                     hasSyntax = true
                     hasFileOnlyFilter = true
                     let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

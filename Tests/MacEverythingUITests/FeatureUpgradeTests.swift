@@ -103,6 +103,11 @@ final class FeatureUpgradeTests: XCTestCase {
         )
         XCTAssertNil(QuerySyntaxHighlighter.ghostSuffix(for: "ext:swift ", saved: ["ext:swift foo"], recent: []))
         XCTAssertNil(QuerySyntaxHighlighter.ghostSuffix(for: "d", saved: [], recent: []))
+        XCTAssertEqual(QuerySyntaxHighlighter.ghostSuffix(for: "mu", saved: [], recent: []), "sic:")
+        XCTAssertEqual(QuerySyntaxHighlighter.ghostSuffix(for: "vi", saved: [], recent: []), "deo:")
+        XCTAssertEqual(QuerySyntaxHighlighter.ghostSuffix(for: "appl", saved: [], recent: []), "ication:")
+        let shorthandTokens = QuerySyntaxHighlighter.tokenize("music:bach video: application:xcode")
+        XCTAssertEqual(shorthandTokens.map(\.kind), [.filterName, .filterArg, .filterName, .filterName, .filterArg])
     }
 
     func testMCPConfigManagerJSONOpenCodeAndCodexTOMLRoundTrip() throws {

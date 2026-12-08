@@ -52,19 +52,13 @@ enum Theme {
         }
     }
     static let panelSize = NSSize(width: 800, height: 560)
-    static let corner: CGFloat = 18
+    static let corner: CGFloat = 22
     static let searchHeight: CGFloat = 64
     static let filterHeight: CGFloat = 40
-    static let footerHeight: CGFloat = 38
+    static let footerHeight: CGFloat = 34
     static let rowHeight: CGFloat = 50
     static func dark(_ view: NSView) -> Bool {
         view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    }
-    /// Signature Turbo indigo-blue accent tuned for Light and Dark modes.
-    static func turboAccent(_ view: NSView) -> NSColor {
-        dark(view)
-            ? NSColor(srgbRed: 0.40, green: 0.62, blue: 1.0, alpha: 1)
-            : NSColor(srgbRed: 0.18, green: 0.40, blue: 0.95, alpha: 1)
     }
     static func pixel(_ view: NSView) -> CGFloat { 1 / (view.window?.backingScaleFactor ?? 2) }
     static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight) -> NSImage {
@@ -92,31 +86,15 @@ class FlippedView: NSView {
 final class TintPlate: FlippedView {
     let radius: CGFloat
     let color: (NSView) -> NSColor
-    let border: ((NSView) -> NSColor)?
-    let accentBar: Bool
-    init(radius: CGFloat, border: ((NSView) -> NSColor)? = nil, accentBar: Bool = false, color: @escaping (NSView) -> NSColor) {
-        self.radius = radius; self.border = border; self.accentBar = accentBar; self.color = color
+    init(radius: CGFloat, color: @escaping (NSView) -> NSColor) {
+        self.radius = radius; self.color = color
         super.init(frame: .zero); wantsLayer = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
-        color(self).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        if let border {
-            let px = Theme.pixel(self)
-            border(self).setStroke()
-            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: px / 2, dy: px / 2), xRadius: max(0, radius - px / 2), yRadius: max(0, radius - px / 2))
-            ring.lineWidth = px
-            ring.stroke()
-        }
-        if accentBar && bounds.height >= 20 {
-            let barH = max(14, bounds.height - 16)
-            let barRect = NSRect(x: 3.5, y: (bounds.height - barH) / 2, width: 3, height: barH)
-            Theme.turboAccent(self).setFill()
-            NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
-        }
+        color(self).setFill(); NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }
 
@@ -149,7 +127,6 @@ class ChromeButton: NSButton {
         isBordered = false; bezelStyle = .regularSquare; setButtonType(.momentaryChange)
         target = self; action = #selector(pressed)
         if style == .filter {
-            activeLabel.textColor = Theme.turboAccent(self)
             for label in [normalLabel, activeLabel] {
                 label.stringValue = title; label.alignment = .center; label.wantsLayer = true; addSubview(label)
             }
@@ -157,11 +134,6 @@ class ChromeButton: NSButton {
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        if chromeStyle == .filter { activeLabel.textColor = Theme.turboAccent(self) }
-        needsDisplay = true
-    }
     override var acceptsFirstResponder: Bool { false }
     @objc private func pressed() { onPress?() }
     override func updateTrackingAreas() {
@@ -190,24 +162,15 @@ class ChromeButton: NSButton {
         case .filter:
             if !active && hovered {
                 NSColor.labelColor.withAlphaComponent(0.06).setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
+                NSBezierPath(roundedRect: bounds, xRadius: 13, yRadius: 13).fill()
             }
             return
         case .primary:
-            let accent = Theme.turboAccent(self)
+            let accent = NSColor.controlAccentColor
             let fill = pressed ? accent.blended(withFraction: 0.08, of: .black)! : hovered ? accent.blended(withFraction: 0.06, of: .white)! : accent
             fill.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
             color = .white
-        case .plain:
-            if trailingSymbol != nil {
-                let px = Theme.pixel(self)
-                NSColor.labelColor.withAlphaComponent(hovered ? 0.08 : 0.04).setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-                NSColor.labelColor.withAlphaComponent(hovered ? 0.14 : 0.08).setStroke()
-                let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: px / 2, dy: px / 2), xRadius: 8 - px / 2, yRadius: 8 - px / 2)
-                ring.lineWidth = px
-                ring.stroke()
-            }
+        case .plain: break
         }
         let textSize = (title as NSString).size(withAttributes: [.font: font!])
         let extra: CGFloat = trailingSymbol == nil ? 0 : 16

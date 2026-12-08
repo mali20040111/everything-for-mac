@@ -25,7 +25,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find Turbo v1.0.0 search panel with syntax highlighting, Turbo accent bar selection, 3-zone balanced footer, and built-in Preview Pane">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Oil Find Turbo v1.0.0 search panel with syntax highlighting, live search results, and built-in Preview Pane">
 </picture>
 </p>
 
@@ -38,7 +38,7 @@ Oil Find Turbo is a native macOS (Apple Silicon, macOS 14+) file and local AI co
 ### Why Combine Ideas from Both Repositories?
 | Reference Repository | What We Adopted / Built Upon | What Oil Find Turbo Improves Further |
 | --- | --- | --- |
-| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | Compact SoA memory layout (~47 B/entry), `getattrlistbulk` scanner, APFS dual-device & FSEvents live updater, native AppKit speed | **2×–14× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **25×–28× faster** cold-start Pinyin first-search (compiled 20,992-Han table), redesigned Turbo UI (recessed search well, accent selection bar, balanced 3-zone footer), lazy Preview Pane (`⌘P`), Frecency ranking, `⌘T`/`⌘E`/`⌘D` shortcuts, 4 additional AI platforms (Antigravity, Harness, Cursor, OpenCode), and Codex/Antigravity bug fixes |
+| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | Compact SoA memory layout (~47 B/entry), `getattrlistbulk` scanner, APFS dual-device & FSEvents live updater, native AppKit speed | **2×–14× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **25×–28× faster** cold-start Pinyin first-search (compiled 20,992-Han table), explicit ascending/descending sort options (incl. empty query), lazy Preview Pane (`⌘P`), Frecency ranking, `⌘T`/`⌘E`/`⌘D` shortcuts, 4 additional AI platforms (Antigravity, Harness, Cursor, OpenCode), and Codex/Antigravity bug fixes |
 | [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | Everything-style extended filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), real-time syntax highlighting & Ghost autocomplete, `F_NOCACHE` writes, `__builtin_prefetch`, local Unix Socket IPC + built-in MCP server | Keeps **~47 B/entry RAM** (~17 MB for 359K files) instead of GB-scale in-memory Trigram inverted indices; keeps **single-file atomic persistence** (`UUID` + `O_EXCL` + vectorized integrity check) instead of complex multi-file WAL; adds **one-click MCP client setup** in Settings (Claude Code, Claude Desktop, Codex, Antigravity, Cursor, OpenCode) plus **AI Topics MCP tools** (`search_ai_topics`, `read_ai_topic`) |
 
 ### Side-by-Side Feature Matrix
@@ -55,8 +55,7 @@ Oil Find Turbo is a native macOS (Apple Silicon, macOS 14+) file and local AI co
 | Local AI Topics | Claude Code, Codex, WorkBuddy | **Adds Antigravity, DeepSeek Harness, Cursor & OpenCode**, plus **platform group view** (single/double-click to browse), **strict presence visibility** (uninstalled tools stay hidden), archived topic search, Pinyin matching, `dm:` filtering, and subagent/deletion fixes |
 | Built-in Local MCP | None | **Bundled `oilfind-mcp` stdio server** over owner-only (`0600`) Unix Domain Socket exposing `search_files`, `recent_files`, `index_status`, `search_ai_topics`, `read_ai_topic` + one-click client setup in Settings |
 | Index Scope | 4 standard scope toggles | **Adds one-click "Everything Full-Disk Mode"** plus toggles for `CoreServices/Applications`, Trash/Caches, and mounted `.dmg` images; improved Unicode folding & symlink `.app` handling |
-| Visual Identity & Layout | Minimal popover chrome; right-packed footer | **Distinctive Turbo UI**: top accent rim, recessed search capsule with `TURBO` badge, pill filter/sort chips, 3pt left accent bar on selected rows, and a **3-zone balanced FooterBar** (live status dot left, centered keycaps, divided utilities right) |
-| Updates & Local Install | Daily upstream update checks | **Upstream auto-update check disabled** to avoid overwriting local builds; `scripts/install.sh` **cleans destination bundles before `ditto` (preserving strict code signatures) and auto-cleans `build/` & LaunchServices duplicates** |
+| Sorting & Updates | Implicit direction toggle; upstream update feed | **Explicit Ascending / Descending sort menu** (Name A→Z/Z→A, Modified Newest/Oldest, Size Largest/Smallest, working on empty queries too) + **GitHub Releases update check** pointing to `oil-find-turbo`; `scripts/install.sh` cleans destination bundles before `ditto` (preserving strict code signatures) and auto-cleans `build/` & LaunchServices duplicates |
 
 ---
 

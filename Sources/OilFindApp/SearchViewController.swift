@@ -357,8 +357,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             topicFolderBar.frame = NSRect(x: 0, y: top, width: w, height: 28)
             top += 28
         }
-        let footerH = Theme.footerHeight
-        let region = NSRect(x: 0, y: top, width: w, height: max(0, h - top - footerH - px))
+        let region = NSRect(x: 0, y: top, width: w, height: max(0, h - top - 34 - px))
         [empty, indexing, syntax].forEach { $0.frame = region }
         let showPreview = previewPaneVisible && stateView == nil && !syntaxVisible
         previewPane?.isHidden = !showPreview
@@ -372,8 +371,8 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         } else {
             results.frame = region
         }
-        bottomLine.frame = NSRect(x: 0, y: h - footerH - px, width: w, height: px)
-        footer.frame = NSRect(x: 0, y: h - footerH, width: w, height: footerH)
+        bottomLine.frame = NSRect(x: 0, y: h - 34 - px, width: w, height: px)
+        footer.frame = NSRect(x: 0, y: h - 34, width: w, height: 34)
     }
     func setPreviewPaneVisible(_ visible: Bool) {
         guard previewPaneVisible != visible else { return }

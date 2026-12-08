@@ -5,11 +5,8 @@ final class FilterBar: FlippedView, NSMenuDelegate {
     static let names = ["all", "folder", "app", "document", "image", "video", "audio", "code", "archive"]
     private var buttons: [ChromeButton] = []
     private var buttonWidths: [CGFloat] = []
-    private let capsule = TintPlate(
-        radius: 9,
-        border: { view in Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.42 : 0.28) }
-    ) { view in
-        Theme.turboAccent(view).withAlphaComponent(Theme.dark(view) ? 0.24 : 0.13)
+    private let capsule = TintPlate(radius: 13) { view in
+        NSColor.controlAccentColor.withAlphaComponent(Theme.dark(view) ? 0.26 : 0.15)
     }
     private var laidOut = false
     private(set) var additionalSelected = false
@@ -73,7 +70,7 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         super.layout()
         var x: CGFloat = 18
         let visibleCount = Self.names.count + (additionalTitle == nil ? 0 : 1)
-        let sortWidth = Theme.textWidth(sortButton.title, font: sortButton.font!) + 26
+        let sortWidth = Theme.textWidth(sortButton.title, font: sortButton.font!) + 16
         let available = max(0, bounds.width - 36 - sortWidth - 12 - CGFloat(visibleCount - 1) * 2)
         let natural = buttonWidths.prefix(visibleCount).reduce(0, +)
         let reduction = max(0, (natural - available) / CGFloat(visibleCount))
@@ -81,7 +78,7 @@ final class FilterBar: FlippedView, NSMenuDelegate {
             let width = max(20, buttonWidths[i] - reduction)
             button.frame = NSRect(x: x, y: 7, width: width, height: 26); x += width + 2
         }
-        let width = Theme.textWidth(sortButton.title, font: sortButton.font!) + 26
+        let width = Theme.textWidth(sortButton.title, font: sortButton.font!) + 16
         sortButton.frame = NSRect(x: bounds.width - 18 - width, y: 7, width: width, height: 26)
         laidOut = true; moveCapsule(animated: false)
     }

@@ -25,7 +25,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-zh-dark.png">
-  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find Turbo v1.0.0 搜索面板：内嵌圆角搜索框与语法高亮、Turbo 蓝色竖条选中态、三段式均衡底部栏与右侧内置预览窗格">
+  <img src="./assets/readme/search-zh-light.png" width="100%" alt="Oil Find Turbo v1.0.0 搜索面板：实时语法高亮、极速搜索结果与右侧内置预览窗格">
 </picture>
 </p>
 
@@ -38,7 +38,7 @@ Oil Find Turbo 是专为 Apple Silicon（macOS 14+）打造的原生文件与本
 ### 为什么融合两个仓库，我们又做对了什么？
 | 参考仓库 | 吸收与继承的部分 | Oil Find Turbo 进一步做出的超越与优势 |
 | --- | --- | --- |
-| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | 超紧凑 SoA 内存结构（~47 B/条目）、`getattrlistbulk` 高速扫描、FSEvents 增量同步与零依赖纯系统框架 | **热查询提速 2×–14×**（64B NEON + C 层单遍融合打分 + O(N) 桶排序 + SWAR/SplitMix64 哈希）、**冷启动拼音首查提速 25×–28×**（编译期 20,992 汉字静态表）、全新 **Turbo 视觉设计**（内嵌搜索框、`TURBO` 徽标、左侧蓝色选中竖条、三段式均衡底部栏）、懒加载右侧预览窗格（`⌘P`）、Frecency 常用度置顶、`⌘T`/`⌘E`/`⌘D` 开发者动作、新增 4 个 AI 平台（Antigravity/Harness/Cursor/OpenCode）及多项真实 Bug 修复 |
+| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find) | 超紧凑 SoA 内存结构（~47 B/条目）、`getattrlistbulk` 高速扫描、FSEvents 增量同步与零依赖纯系统框架 | **热查询提速 2×–14×**（64B NEON + C 层单遍融合打分 + O(N) 桶排序 + SWAR/SplitMix64 哈希）、**冷启动拼音首查提速 25×–28×**（编译期 20,992 汉字静态表）、显式正/倒序排序（支持空查询）、懒加载右侧预览窗格（`⌘P`）、Frecency 常用度置顶、`⌘T`/`⌘E`/`⌘D` 开发者动作、新增 4 个 AI 平台（Antigravity/Harness/Cursor/OpenCode）及多项真实 Bug 修复 |
 | [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | `depth:`/`len:`/`parent:`/`ww:`/`wfn:` 扩展语法、实时语法高亮与 Ghost 补全、`F_NOCACHE` 落盘、`__builtin_prefetch` 预取、本地 Unix Socket + MCP Server | **拒绝引入 GB 级内存 Trigram 倒排索引**，坚持 **~47 字节/条目**（36 万文件仅 ~17 MB 内存）；保持**单文件原子持久化**（`UUID` + `O_EXCL` + 向量化校验）而非复杂多文件 WAL；内置 `oilfind-mcp` 不仅支持文件检索，还额外提供 **AI 话题检索/阅读工具**与**设置页一键客户端配置**（自动仅显示本机已装客户端） |
 
 ### 与原版 `oil-oil/oil-find` 详细对比
@@ -55,8 +55,7 @@ Oil Find Turbo 是专为 Apple Silicon（macOS 14+）打造的原生文件与本
 | 本地 AI 话题来源 | Claude Code、Codex、WorkBuddy | **新增 Antigravity、DeepSeek Harness、Cursor、OpenCode**；支持**按平台分组浏览**（单击/双击直达）、**未安装来源严格隐藏**、归档话题、拼音标题、`dm:` 日期过滤，并修复 Codex 删后复活与 Antigravity 子代理误导入 |
 | 内置本地 MCP 服务 | 无 | **内置 `oilfind-mcp` 标准 MCP 服务**（经 `0600` 本地 Unix Socket 暴露 5 个文件与 AI 话题工具）+ 设置页一键配置（自动仅显示本机已装客户端） |
 | 索引覆盖范围 | 4 个常规范围开关 | **新增「Everything 全盘模式」一键开关**，及 `CoreServices/Applications`、废纸篓/缓存、挂载 `.dmg` 镜像开关；完善 Unicode 折叠与符号链接 `.app` 识别 |
-| 界面视觉与布局 | 极简白板样式；底部快捷键全部挤在右侧 | **全新 Turbo 视觉语言**：顶部强调边线、内嵌圆角搜索框与 `TURBO` 徽标、胶囊式筛选/排序按钮、结果行 3pt 左侧蓝色强调竖条，以及**三段式均衡底部栏**（左侧状态指示点、中间居中键帽、右侧分隔工具区） |
-| 更新与本地构建 | 每日自动检查官方更新 | **禁用官方自动更新**避免覆盖本地版本；`scripts/install.sh` 覆盖安装前**先清理旧包确保严格代码签名通过**，并自动清理 `build/` 与 LaunchServices 残留 |
+| 排序与更新机制 | 排序仅隐式二次点击反转；更新指向原版官网 | **显式正序 / 倒序排序菜单**（名称 A→Z/Z→A、修改时间最新/最早、大小从大到小/从小到大，空搜索框同样生效）+ **指向本仓库 GitHub Releases 的更新检查**；`scripts/install.sh` 覆盖安装前先清理旧包确保严格代码签名通过，并自动清理 `build/` 与 LaunchServices 残留 |
 
 ---
 

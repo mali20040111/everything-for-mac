@@ -129,7 +129,7 @@ Oil Find 是 macOS 上的原生文件与本地 AI 对话搜索工具，思路类
 ## 下载安装与从源码构建
 
 ### 方式一：直接下载 Release（推荐）
-1. 前往 [**Releases**](https://github.com/mali20040111/oil-find/releases/latest) 下载最新 `Oil-Find-*-arm64.zip`，解压后将 `Oil Find.app` 拖入「应用程序」。
+1. 前往 [**Releases**](https://github.com/mali20040111/oil-find/releases/latest) 下载最新 `Oil-Find-*-arm64.dmg`（打开后将 `Oil Find.app` 拖入 `Applications`），或下载 `.zip` 解压后拖入「应用程序」。
 2. 由于本 Fork 为个人免费自编译（ad-hoc 签名，未经过 Apple 商业公证），首次打开如果系统提示无法验证开发者，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Oil Find.app"

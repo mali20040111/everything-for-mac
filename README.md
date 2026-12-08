@@ -127,7 +127,7 @@ Measured on the same **Apple M4 (10-core)** using `oilfind-cli` Release builds (
 ## Download & Build
 
 ### Option 1: Download Prebuilt Release (Recommended)
-1. Download the latest `Oil-Find-*-arm64.zip` from [**Releases**](https://github.com/mali20040111/oil-find/releases/latest), unzip it, and move `Oil Find.app` into `/Applications`.
+1. Download the latest `Oil-Find-*-arm64.dmg` (open and drag `Oil Find.app` into `Applications`) or `.zip` from [**Releases**](https://github.com/mali20040111/oil-find/releases/latest).
 2. Because this personal fork build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Oil Find.app"

@@ -6,7 +6,7 @@
 *不依赖 Spotlight · 仅 ~47 字节/条目内存 · 内置预览窗格、Everything 扩展语法、7 大 AI 平台与本地 MCP Server。*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.1-2563eb?style=flat-square" alt="Release v1.0.1"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/内存占用-~47%20B%2F条目-059669?style=flat-square" alt="~47 字节/条目内存">
   <img src="https://img.shields.io/badge/MCP-内置本地服务-7c3aed?style=flat-square" alt="内置本地 MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.0</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.1</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -49,8 +49,8 @@
 ## 核心亮点
 
 ### 1. 亚毫秒级检索 & 冷启动拼音首查 28× 提速
-- **ARM64 NEON 64B 展开引擎**（`Sources/CMacEverything/cmaceverything.c`）：单指令 ASCII 大小写折叠（`vorrq_u8(v, 0x20)`）、`nameOff[]` 指数跳跃+二分定位、候选循环 `__builtin_prefetch` 软件预取，以及 C 层单遍融合扫描打分。
-- **O(N) 桶排序与零分配缓冲池**：4096 桶计数排序 + 直方图 Top-5000 截断、`ScratchPool` 跨查询复用、锚定前缀正则（`^IMG_\d+`）走 SIMD 驱动，以及 SWAR + SplitMix64 16 槽预取哈希（哈希表构建提速 7.2×）。
+- **ARM64 NEON 64B 展开引擎**（`Sources/CMacEverything/cmaceverything.c`）：单指令 ASCII 大小写折叠（`vorrq_u8(v, 0x20)`）、`nameOff[]` 指数跳跃+二分定位、候选循环 `__builtin_prefetch` 软件预取，以及覆盖 `ext:`/`noext:`/`size:`/`dm:`/`depth:`/`len:`/`kind:` 的 C 层单遍融合过滤打分。
+- **O(N) 桶排序与零分配缓冲池**：4096 桶计数排序 + 紧凑直方图拷贝与大结果集并行归并、`ScratchPool` 跨查询复用、锚定前缀正则（`^IMG_\d+`）走 SIMD 驱动，以及 SWAR + SplitMix64 16 槽预取哈希（哈希表构建提速 7.2×）。
 - **冷启动拼音首查提速 25×–28×**：将 20,992 个汉字读音编译为静态表（`PinyinTable.swift`），搜索热路径直接复用索引内已存拼音键，冷启动首次拼音查询 `wd` 从 **232.54 ms 降至 8.22 ms**（详测见 [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)）。
 - **单文件原子持久化**：索引加载直读入可变 SoA 缓冲、落盘启用 `F_NOCACHE` 避免污染系统页缓存、并发保存采用 `UUID` + `O_EXCL` 原子替换并做向量化完整性校验（`sift_validate_index`）。
 
@@ -68,9 +68,9 @@
 
 ### 4. 7 大本地 AI 平台对话检索
 - **完整支持**：**Claude Code**（CLI 与桌面端）、**Codex**、**WorkBuddy**、**Antigravity**、**DeepSeek Harness**、**Cursor**、**OpenCode**。
-- **平台 → 项目两级目录浏览**：在「AI 话题」标签空查询时先按已安装平台分组，进入平台后再按**项目文件夹**（及无项目的「其他对话」）整齐归类——单击、双击、`↵` 或 `→` 逐级进入（`←` / `Esc` 逐级返回）；任意层级直接输入关键字即可即时全文搜索。
+- **平台 → 项目两级目录浏览**：在「AI 话题」标签空查询时先按已安装平台分组，进入平台后通过 SQL `GROUP BY` 按**项目文件夹**（及无项目的「其他对话」）整齐归类——单击、双击、`↵` 或 `→` 逐级进入（`←` / `Esc` 逐级返回）；任意层级直接输入关键字即可即时全文搜索。
 - **未安装严格隐藏**：本机未安装且无缓存话题的 AI 工具绝不在设置页、AI 话题页或 MCP 中显示。
-- **可靠只读同步**：支持拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
+- **可靠只读同步**：支持 Cursor 主键 B-Tree 范围扫描、WAL 安全忙等待重试、UTF-8 快速路径拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
 
 <p align="center">
   <picture>
@@ -100,6 +100,8 @@
 | `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.11 ms** | **14.2×** |
 | 多盘 `a`（234 万条目） | 18.66 / 19.52 ms | **1.74 / 2.01 ms** | **10.7×** |
 | 多盘 `kind:image`（234 万条目） | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
+
+在 **v1.0.1**（本机 ~36.1 万条目）中，将 `ext:` / `noext:` / `size:` / `dm:` / `depth:` / `len:` 下推至 C 层单遍融合过滤后，过滤查询较 v1.0.0 进一步提速：`dm:7d ext:md` **0.409 → 0.117 ms（3.50×）**、`ext:png` **0.352 → 0.157 ms（2.24×）**；多盘（236 万条目）`item`（200 万命中）降至 **6.57 ms**，`kind:image` 降至 **0.70 ms**（p95 **0.72 ms**）。
 
 ### 冷启动首次搜索（~359K 真实条目，每次独立新进程）
 | 测试项 | 优化前 P50 | **Everything** P50 | 提速 |
@@ -168,7 +170,7 @@
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.0-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.1-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Everything.app"
@@ -203,7 +205,7 @@ scripts/install.sh     # 编译 Release、覆盖安装 /Applications/Everything.
   - `Sources/CMacEverything` — 64B NEON 搜索、融合打分、整词匹配、预取、`getattrlistbulk`、SWAR/SplitMix64 哈希与向量化校验
   - `Sources/MacEverythingCore` — 扫描、SoA 索引、编译期静态 `PinyinTable`、查询解析、O(N) 桶排序搜索、FSEvents 同步、`F_NOCACHE` 持久化、`FrecencyStore`
   - `Sources/MacEverythingApp` — AppKit 面板、`SearchField` 语法高亮与 Ghost 补全、`PreviewPane`、`LocalIPCServer`、`MCPConfigManager`、`DeveloperActions`、`SavedSearches`、设置与 `AITopics/`
-  - `Sources/everything-mcp` — 零依赖独立 MCP stdio 服务（随 `Everything.app` 打包签名）
+  - `Sources/maceverything-mcp` — 零依赖独立 MCP stdio 服务（随 `Everything.app` 打包签名为 `everything-mcp`）
   - `Sources/maceverything-cli` — 命令行扫描、查询校验与单盘/多盘性能基准工具
 
 更多文档：[`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md)。

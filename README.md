@@ -6,7 +6,7 @@
 *Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-2563eb?style=flat-square" alt="Release v1.0.0"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.1-2563eb?style=flat-square" alt="Release v1.0.1"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.0</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.1</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -49,8 +49,8 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 ## Highlights
 
 ### 1. Sub-Millisecond Search & 28× Faster Cold-Start Pinyin
-- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/CMacEverything/cmaceverything.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch` in candidate loops, and fused single-pass C scan/score routines.
-- **O(N) Bucket Sort & Zero-Churn `ScratchPool`**: 4096-bucket counting sort with histogram-guided Top-5000 cutoff, parallel empty-query scanning, SIMD-accelerated anchored regex prefixes (`^IMG_\d+`), and SWAR + SplitMix64 16-slot prefetched hashing (`buildHash` 7.2× faster).
+- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/CMacEverything/cmaceverything.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch` in candidate loops, and fused single-pass C filter/score routines (`ext:`, `noext:`, `size:`, `dm:`, `depth:`, `len:`, `kind:`).
+- **O(N) Bucket Sort & Zero-Churn `ScratchPool`**: 4096-bucket counting sort with compacted histogram copies, parallel large-result bucket merges, parallel empty-query scanning, SIMD-accelerated anchored regex prefixes (`^IMG_\d+`), and SWAR + SplitMix64 16-slot prefetched hashing (`buildHash` 7.2× faster).
 - **25×–28× Faster First Pinyin Search**: Compiles the complete 20,992-Han reading table into the binary (`PinyinTable.swift`) and reads pre-indexed Pinyin keys directly during search — cutting cold-start `wd` search from **232.54 ms → 8.22 ms** (see [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)).
 - **Hardened Single-File Persistence**: Direct-read loading into mutable SoA buffers, `F_NOCACHE` index writes (zero OS page-cache pollution), `UUID` + `O_EXCL` atomic concurrent saves, and vectorized `sift_validate_index` integrity checks.
 
@@ -68,9 +68,9 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 
 ### 4. Local AI Conversation Search Across 7 Platforms
 - **Supported Platforms**: **Claude Code** (CLI & Desktop), **Codex**, **WorkBuddy**, **Antigravity**, **DeepSeek Harness**, **Cursor**, and **OpenCode**.
-- **Two-Level Platform → Project Browsing**: Empty query in the AI Topics tab groups conversations by installed platform, and entering a platform neatly groups them by project folder (plus a `General` folder for unassigned chats) — single-click, double-click, `↵`, or `→` to drill in (`←` / `Esc` to step back); type immediately for instant scoped or cross-platform full-text search.
+- **Two-Level Platform → Project Browsing**: Empty query in the AI Topics tab groups conversations by installed platform, and entering a platform neatly groups them by project folder via SQL `GROUP BY` (plus a `General` folder for unassigned chats) — single-click, double-click, `↵`, or `→` to drill in (`←` / `Esc` to step back); type immediately for instant scoped or cross-platform full-text search.
 - **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
-- **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
+- **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with B-tree PK range scans (Cursor), WAL-safe busy retry, UTF-8 fast-path Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
 
 <p align="center">
   <picture>
@@ -100,6 +100,8 @@ Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on
 | `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.11 ms** | **14.2×** |
 | Multi-vol `a` (2.34M entries) | 18.66 / 19.52 ms | **1.74 / 2.01 ms** | **10.7×** |
 | Multi-vol `kind:image` (2.34M entries) | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
+
+In **v1.0.1** (~361K real entries), pushing `ext:` / `noext:` / `size:` / `dm:` / `depth:` / `len:` into the fused C filter/score path further accelerated filtered queries over v1.0.0: `dm:7d ext:md` **0.409 → 0.117 ms (3.50×)** and `ext:png` **0.352 → 0.157 ms (2.24×)**, while multi-volume (2.36M entries) `item` (2.0M hits) dropped **7.38 → 6.57 ms** and `kind:image` reached **0.70 ms** (p95 **0.72 ms**).
 
 ### Cold-Start First Search (~359K real entries, fresh process per run)
 | Workload | Before Cold-Load Opt (P50) | **Everything** (P50) | Speedup |
@@ -168,7 +170,7 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Everything-v1.0.0-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
+1. Download **`Everything-v1.0.1-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"
@@ -203,7 +205,7 @@ scripts/install.sh     # builds Release, installs /Applications/Everything.app, 
   - `Sources/CMacEverything` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation
   - `Sources/MacEverythingCore` — Scanner, SoA index, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
   - `Sources/MacEverythingApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `PreviewPane`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
-  - `Sources/everything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app`
+  - `Sources/maceverything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app` as `everything-mcp`
   - `Sources/maceverything-cli` — CLI scanner, query tester, and single/multi-volume benchmark tool
 
 Deep-dive docs: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TOPICS.md`](./docs/AI_TOPICS.md) · [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`AGENTS.md`](./AGENTS.md).

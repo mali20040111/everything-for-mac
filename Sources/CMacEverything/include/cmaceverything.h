@@ -53,11 +53,28 @@ size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
                             const uint8_t *needle, size_t nlen, int cs,
                             uint32_t now, SiftRanked *out, size_t cap,
                             uint32_t *resume, uint32_t *hist);
-/* Fused live/kind/path_mask filter + metadata relevance score + optional histogram. */
+typedef struct {
+    const uint8_t *names;
+    const uint32_t *name_off;
+    const uint32_t *size_c;
+    const uint64_t *ext_keys;
+    size_t ext_count;
+    uint64_t min_size;
+    uint64_t max_size;
+    uint32_t min_mtime;
+    uint32_t max_mtime;
+    uint8_t min_depth;
+    uint8_t max_depth;
+    uint32_t min_len;
+    uint32_t max_len;
+    uint8_t filter_mask; /* bit 0: ext, 1: no_ext, 2: size, 3: mtime, 4: depth, 5: len */
+} SiftFilterSpec;
+/* Fused live/kind/path_mask/metadata filter + relevance score + optional histogram. */
 size_t sift_filter_score_entries(uint32_t e0, uint32_t e1,
                                  const uint8_t *flags, const uint8_t *kind,
                                  const uint8_t *depth, const uint32_t *mtime,
                                  uint16_t kind_mask, const uint8_t *path_mask,
+                                 const SiftFilterSpec *spec,
                                  int score_relevance, uint32_t now,
                                  SiftRanked *out, size_t cap,
                                  uint32_t *resume, uint32_t *hist);

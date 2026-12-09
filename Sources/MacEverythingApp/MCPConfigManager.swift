@@ -40,19 +40,19 @@ enum MCPClient: String, CaseIterable, Identifiable {
         }
     }
 
-    var isDetectedOnMachine: Bool {
+    func isDetectedOnMachine(installedTopics: Set<AITopicProvider>) -> Bool {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
         switch self {
         case .claudeCode:
             return fm.fileExists(atPath: home.appendingPathComponent(".claude.json").path)
                 || fm.fileExists(atPath: home.appendingPathComponent(".claude").path)
-                || AITopicInstallation.installed().contains(.claude)
+                || installedTopics.contains(.claude)
         case .claudeDesktop:
             return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
         case .codex:
             return fm.fileExists(atPath: home.appendingPathComponent(".codex").path)
-                || AITopicInstallation.installed().contains(.codex)
+                || installedTopics.contains(.codex)
         case .cursor:
             return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.todesktop.230313mzl4w4u92") != nil
         case .antigravity:
@@ -60,8 +60,12 @@ enum MCPClient: String, CaseIterable, Identifiable {
                 || fm.fileExists(atPath: home.appendingPathComponent(".gemini/config/mcp_config.json").path)
                 || fm.fileExists(atPath: home.appendingPathComponent(".gemini/antigravity").path)
         case .opencode:
-            return AITopicInstallation.installed().contains(.opencode)
+            return installedTopics.contains(.opencode)
         }
+    }
+
+    var isDetectedOnMachine: Bool {
+        isDetectedOnMachine(installedTopics: AITopicInstallation.installed())
     }
 }
 
@@ -78,7 +82,8 @@ enum MCPConfigManager {
     }
 
     static var detectedClients: [MCPClient] {
-        MCPClient.allCases.filter(\.isDetectedOnMachine)
+        let installed = AITopicInstallation.installed()
+        return MCPClient.allCases.filter { $0.isDetectedOnMachine(installedTopics: installed) }
     }
 
     static func isEnabled(for client: MCPClient) -> Bool {
@@ -111,12 +116,24 @@ enum MCPConfigManager {
     }
 
     private static let codexSectionHeader = "[mcp_servers.\(serverKey)]"
-    private static let removableCodexHeaders = Set([codexSectionHeader] + legacyServerKeys.map { "[mcp_servers.\($0)]" })
+    private static let removableCodexPrefixes = ([serverKey] + legacyServerKeys).map { "mcp_servers.\($0)" }
+
+    private static func tomlSectionName(from line: String) -> String? {
+        let stripped = line.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first
+            .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard stripped.hasPrefix("["), stripped.hasSuffix("]") else { return nil }
+        let inner = stripped.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+        return inner.isEmpty ? nil : inner
+    }
+
+    private static func isRemovableCodexSection(_ name: String) -> Bool {
+        removableCodexPrefixes.contains { prefix in name == prefix || name.hasPrefix(prefix + ".") }
+    }
 
     private static func isCodexTOMLEnabled(at url: URL) -> Bool {
         guard let content = try? String(contentsOf: url, encoding: .utf8) else { return false }
         return content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            .contains { $0.trimmingCharacters(in: .whitespaces) == codexSectionHeader }
+            .contains { tomlSectionName(from: String($0)) == "mcp_servers.\(serverKey)" }
     }
 
     private static func setCodexTOMLEnabled(_ enabled: Bool, at url: URL) {
@@ -125,13 +142,9 @@ enum MCPConfigManager {
         var cleaned: [String] = []
         var skipping = false
         for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if removableCodexHeaders.contains(trimmed) {
-                skipping = true
-                continue
-            }
-            if skipping && trimmed.hasPrefix("[") && trimmed.hasSuffix("]") {
-                skipping = false
+            if let section = tomlSectionName(from: line) {
+                skipping = isRemovableCodexSection(section)
+                if skipping { continue }
             }
             if !skipping { cleaned.append(line) }
         }
@@ -153,7 +166,14 @@ enum MCPConfigManager {
     }
 
     private static func enable(for client: MCPClient, at url: URL) {
-        var root = readJSON(at: url) ?? [:]
+        var root: [String: Any]
+        if FileManager.default.fileExists(atPath: url.path) {
+            // Never clobber an existing config file if it fails to parse (e.g. JSONC comments or I/O error).
+            guard let existing = readJSON(at: url) else { return }
+            root = existing
+        } else {
+            root = [:]
+        }
         if client == .opencode {
             var mcp = root["mcp"] as? [String: Any] ?? [:]
             for legacy in legacyServerKeys { mcp.removeValue(forKey: legacy) }
@@ -250,6 +270,7 @@ struct MCPSettingsView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
+                let binaryPath = MCPConfigManager.mcpBinaryPath
                 HStack {
                     Text(L10n.text("mcp.binaryLabel"))
                         .font(.footnote)
@@ -257,28 +278,33 @@ struct MCPSettingsView: View {
                     Spacer()
                     Button(L10n.text(copied ? "mcp.copied" : "mcp.copyPath")) {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(MCPConfigManager.mcpBinaryPath, forType: .string)
+                        NSPasteboard.general.setString(binaryPath, forType: .string)
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                     }
                     .controlSize(.small)
                 }
-                Text(MCPConfigManager.mcpBinaryPath)
+                Text(binaryPath)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                    .help(MCPConfigManager.mcpBinaryPath)
+                    .help(binaryPath)
             }
             .padding(.vertical, 2)
         }
-        .onAppear {
-            let clients = MCPConfigManager.detectedClients
-            detectedClients = clients
-            for client in clients {
-                clientStates[client] = MCPConfigManager.isEnabled(for: client)
-            }
+        .onAppear { reloadClients() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reloadClients() }
+    }
+
+    private func reloadClients() {
+        let clients = MCPConfigManager.detectedClients
+        detectedClients = clients
+        var next: [MCPClient: Bool] = [:]
+        for client in clients {
+            next[client] = MCPConfigManager.isEnabled(for: client)
         }
+        clientStates = next
     }
 }

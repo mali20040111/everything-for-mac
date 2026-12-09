@@ -53,9 +53,6 @@ enum Theme {
     }
     static let panelSize = NSSize(width: 800, height: 560)
     static let corner: CGFloat = 22
-    static let searchHeight: CGFloat = 64
-    static let filterHeight: CGFloat = 40
-    static let footerHeight: CGFloat = 34
     static let rowHeight: CGFloat = 50
     static func dark(_ view: NSView) -> Bool {
         view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -107,19 +104,18 @@ class ChromeButton: NSButton {
     enum Style { case filter, plain, primary }
     let chromeStyle: Style
     var active = false { didSet { if active != oldValue { updateFilterText(); needsDisplay = true } } }
-    var hovered = false { didSet { normalLabel.textColor = hovered ? .labelColor : .secondaryLabelColor; needsDisplay = true } }
+    var hovered = false { didSet { if hovered != oldValue { normalLabel?.textColor = hovered ? .labelColor : .secondaryLabelColor; needsDisplay = true } } }
     var onPress: (() -> Void)?
     override var title: String {
         didSet {
-            normalLabel.stringValue = title; activeLabel.stringValue = title
+            normalLabel?.stringValue = title; activeLabel?.stringValue = title
             needsDisplay = true
         }
     }
     var trailingSymbol: NSImage?
-    var textTint: NSColor?
     private var tracking: NSTrackingArea?
-    private let normalLabel = Theme.label(12.5, .medium, .secondaryLabelColor)
-    private let activeLabel = Theme.label(12.5, .medium, .controlAccentColor)
+    private var normalLabel: NSTextField?
+    private var activeLabel: NSTextField?
     init(_ title: String, style: Style, size: CGFloat, weight: NSFont.Weight) {
         chromeStyle = style
         super.init(frame: .zero)
@@ -127,10 +123,13 @@ class ChromeButton: NSButton {
         isBordered = false; bezelStyle = .regularSquare; setButtonType(.momentaryChange)
         target = self; action = #selector(pressed)
         if style == .filter {
-            for label in [normalLabel, activeLabel] {
+            let normal = Theme.label(12.5, .medium, .secondaryLabelColor)
+            let activeLbl = Theme.label(12.5, .medium, .controlAccentColor)
+            for label in [normal, activeLbl] {
                 label.stringValue = title; label.alignment = .center; label.wantsLayer = true; addSubview(label)
             }
-            activeLabel.alphaValue = 0
+            activeLbl.alphaValue = 0
+            normalLabel = normal; activeLabel = activeLbl
         }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -145,12 +144,13 @@ class ChromeButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovered = false }
     override func layout() {
         super.layout()
-        if chromeStyle == .filter {
-            [normalLabel, activeLabel].forEach { $0.frame = NSRect(x: 0, y: (bounds.height - 17) / 2, width: bounds.width, height: 17) }
+        if let normalLabel, let activeLabel {
+            let rect = NSRect(x: 0, y: (bounds.height - 17) / 2, width: bounds.width, height: 17)
+            normalLabel.frame = rect; activeLabel.frame = rect
         }
     }
     private func updateFilterText() {
-        guard chromeStyle == .filter else { return }
+        guard let normalLabel, let activeLabel else { return }
         let animation = window?.isVisible == true ? Theme.Motion.basic(Theme.Motion.crossfade) : nil
         Theme.Motion.opacity(normalLabel, to: active ? 0 : 1, using: animation)
         Theme.Motion.opacity(activeLabel, to: active ? 1 : 0, using: animation?.copy() as? CABasicAnimation)
@@ -167,7 +167,7 @@ class ChromeButton: NSButton {
             return
         case .primary:
             let accent = NSColor.controlAccentColor
-            let fill = pressed ? accent.blended(withFraction: 0.08, of: .black)! : hovered ? accent.blended(withFraction: 0.06, of: .white)! : accent
+            let fill = pressed ? (accent.blended(withFraction: 0.08, of: .black) ?? accent) : hovered ? (accent.blended(withFraction: 0.06, of: .white) ?? accent) : accent
             fill.setFill(); NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
             color = .white
         case .plain: break
@@ -175,12 +175,15 @@ class ChromeButton: NSButton {
         let textSize = (title as NSString).size(withAttributes: [.font: font!])
         let extra: CGFloat = trailingSymbol == nil ? 0 : 16
         let x = (bounds.width - textSize.width - extra) / 2
-        color = textTint ?? color
         (title as NSString).draw(at: NSPoint(x: x, y: (bounds.height - textSize.height) / 2), withAttributes: [.font: font!, .foregroundColor: isEnabled ? color : color.withAlphaComponent(0.4)])
         if let trailingSymbol {
             let rect = NSRect(x: x + textSize.width + 6, y: (bounds.height - 10) / 2, width: 10, height: 10)
-            let tinted = trailingSymbol.copy() as! NSImage
-            tinted.lockFocus(); color.set(); NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop); tinted.unlockFocus()
+            let tinted = NSImage(size: trailingSymbol.size, flipped: false) { bounds in
+                trailingSymbol.draw(in: bounds)
+                color.setFill()
+                bounds.fill(using: .sourceAtop)
+                return true
+            }
             tinted.draw(in: rect)
         }
     }

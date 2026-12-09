@@ -92,6 +92,7 @@ private final class SearchPlan {
     var rootBytes: [UInt8] = []
     var allowedKinds: UInt16 = 0x1ff
     var requiredPath: UnsafePointer<UInt8>?
+    var filterSpec = SiftFilterSpec()
     var filterCoversAll = false
     var impossible = false
     var canBatchName: Bool {
@@ -298,7 +299,7 @@ public enum Searcher {
         for block in 0..<count where !results[block].hist.isEmpty {
             let b0 = results[block].minBucket, b1 = results[block].maxBucket
             results[block].hist.withUnsafeBufferPointer { h in
-                for k in b0...b1 { globalHist[k] += Int(h[k]) }
+                for k in b0...b1 { globalHist[k] += Int(h[k - b0]) }
             }
         }
         if total > 200_000 {
@@ -315,19 +316,82 @@ public enum Searcher {
             var scores = [Int32](repeating: 0, count: limit)
             let items = Array<UInt32>(unsafeUninitializedCapacity: total) { out, initialized in
                 scores.withUnsafeMutableBufferPointer { scoreOut in
-                    var tail = limit
-                    for block in 0..<count where results[block].total > 0 {
-                        results[block].original.withUnsafeBufferPointer { entries in
-                            for entry in entries {
-                                let b = scoreBucket(entry.score)
-                                if b < cutBucket {
-                                    let dst = topOffsets[b]; topOffsets[b] = dst + 1
-                                    out[dst] = entry.id; scoreOut[dst] = entry.score
-                                } else if b == cutBucket && takeAtCut > 0 {
-                                    let dst = topOffsets[b]; topOffsets[b] = dst + 1; takeAtCut -= 1
-                                    out[dst] = entry.id; scoreOut[dst] = entry.score
-                                } else {
-                                    out[tail] = entry.id; tail += 1
+                    let itemsPtr = out.baseAddress!, scoresPtr = scoreOut.baseAddress!
+                    if workers > 1 && count > 1 {
+                        let topSpan = max(0, cutBucket - minB)
+                        let blockTopOffsets = UnsafeMutablePointer<Int>.allocate(capacity: max(1, count * max(1, topSpan)))
+                        let blockCutOffset = UnsafeMutablePointer<Int>.allocate(capacity: count)
+                        let blockCutQuota = UnsafeMutablePointer<Int>.allocate(capacity: count)
+                        let blockTailOffset = UnsafeMutablePointer<Int>.allocate(capacity: count)
+                        defer {
+                            blockTopOffsets.deallocate(); blockCutOffset.deallocate()
+                            blockCutQuota.deallocate(); blockTailOffset.deallocate()
+                        }
+                        for k in 0..<topSpan {
+                            var cur = topOffsets[minB + k]
+                            let bucket = minB + k
+                            for block in 0..<count {
+                                blockTopOffsets[block * topSpan + k] = cur
+                                let r = results[block]
+                                if !r.hist.isEmpty && bucket >= r.minBucket && bucket <= r.maxBucket {
+                                    cur += Int(r.hist[bucket - r.minBucket])
+                                }
+                            }
+                        }
+                        var cutCur = topOffsets[cutBucket]
+                        var cutRem = takeAtCut
+                        var tailCur = limit
+                        for block in 0..<count {
+                            let r = results[block]
+                            var blockTop = 0
+                            if !r.hist.isEmpty && r.minBucket < cutBucket {
+                                let hi = min(r.maxBucket, cutBucket - 1)
+                                for b in r.minBucket...hi { blockTop += Int(r.hist[b - r.minBucket]) }
+                            }
+                            let availCut = (!r.hist.isEmpty && cutBucket >= r.minBucket && cutBucket <= r.maxBucket)
+                                ? Int(r.hist[cutBucket - r.minBucket]) : 0
+                            let take = min(availCut, cutRem)
+                            blockCutOffset[block] = cutCur; blockCutQuota[block] = take
+                            cutCur += take; cutRem -= take
+                            blockTailOffset[block] = tailCur
+                            tailCur += r.total - (blockTop + take)
+                        }
+                        DispatchQueue.concurrentPerform(iterations: count) { block in
+                            guard results[block].total > 0 else { return }
+                            let localTop = topSpan > 0 ? blockTopOffsets.advanced(by: block * topSpan) : nil
+                            var cutDst = blockCutOffset[block], cutLeft = blockCutQuota[block]
+                            var tailDst = blockTailOffset[block]
+                            results[block].original.withUnsafeBufferPointer { entries in
+                                for entry in entries {
+                                    let b = scoreBucket(entry.score)
+                                    if b < cutBucket {
+                                        let idx = b - minB
+                                        let dst = localTop![idx]; localTop![idx] = dst + 1
+                                        itemsPtr[dst] = entry.id; scoresPtr[dst] = entry.score
+                                    } else if b == cutBucket && cutLeft > 0 {
+                                        itemsPtr[cutDst] = entry.id; scoresPtr[cutDst] = entry.score
+                                        cutDst += 1; cutLeft -= 1
+                                    } else {
+                                        itemsPtr[tailDst] = entry.id; tailDst += 1
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        var tail = limit
+                        for block in 0..<count where results[block].total > 0 {
+                            results[block].original.withUnsafeBufferPointer { entries in
+                                for entry in entries {
+                                    let b = scoreBucket(entry.score)
+                                    if b < cutBucket {
+                                        let dst = topOffsets[b]; topOffsets[b] = dst + 1
+                                        itemsPtr[dst] = entry.id; scoresPtr[dst] = entry.score
+                                    } else if b == cutBucket && takeAtCut > 0 {
+                                        let dst = topOffsets[b]; topOffsets[b] = dst + 1; takeAtCut -= 1
+                                        itemsPtr[dst] = entry.id; scoresPtr[dst] = entry.score
+                                    } else {
+                                        itemsPtr[tail] = entry.id; tail += 1
+                                    }
                                 }
                             }
                         }
@@ -352,7 +416,11 @@ public enum Searcher {
                         var cur = prefix[minB + k]
                         for block in 0..<count {
                             blockOffsets[block * span + k] = cur
-                            if !results[block].hist.isEmpty { cur += Int(results[block].hist[minB + k]) }
+                            let r = results[block]
+                            let bucket = minB + k
+                            if !r.hist.isEmpty && bucket >= r.minBucket && bucket <= r.maxBucket {
+                                cur += Int(r.hist[bucket - r.minBucket])
+                            }
                         }
                     }
                     DispatchQueue.concurrentPerform(iterations: count) { block in
@@ -529,8 +597,12 @@ public enum Searcher {
         let plan = SearchPlan()
         let rootComponents = store.rootPath.lowercased().split(separator: "/", omittingEmptySubsequences: false).map { Array($0.utf8) }
         let clauses = preserveOrder ? query.clauses : query.clauses.sorted(by: { !$0.alternatives.contains(where: { $0.negated }) && $1.alternatives.contains(where: { $0.negated }) })
+        plan.filterSpec.names = UnsafePointer(store.names)
+        plan.filterSpec.name_off = UnsafePointer(store.nameOff)
+        plan.filterSpec.size_c = UnsafePointer(store.sizeC)
         var allCoveredByFilter = !clauses.isEmpty
         var pathMasksUsed = 0
+        var extClausesUsed = 0
         for clause in clauses {
             let start = plan.atoms.count
             var clauseEmptyMask = false
@@ -585,11 +657,59 @@ public enum Searcher {
             if count == 1 && !plan.atoms[start].negated {
                 let atom = plan.atoms[start]
                 switch atom.tag {
-                case .ext: if atom.extKindMask != 0 { plan.allowedKinds &= atom.extKindMask }; allCoveredByFilter = false
-                case .noExtension: plan.allowedKinds &= ~(1 << 1); allCoveredByFilter = false
+                case .ext:
+                    if atom.extKindMask != 0 { plan.allowedKinds &= atom.extKindMask }
+                    if extClausesUsed == 0 {
+                        plan.filterSpec.ext_keys = atom.extKeys
+                        plan.filterSpec.ext_count = atom.extCount
+                        plan.filterSpec.filter_mask |= 1
+                        extClausesUsed += 1
+                    } else { allCoveredByFilter = false }
+                case .noExtension:
+                    plan.allowedKinds &= ~(1 << 1)
+                    plan.filterSpec.filter_mask |= 2
                 case .kind: plan.allowedKinds &= 1 << atom.lower
                 case .filesOnly: plan.allowedKinds &= ~(1 << 1)
                 case .foldersOnly: plan.allowedKinds &= 1 << 1
+                case .size:
+                    if (plan.filterSpec.filter_mask & 4) == 0 {
+                        plan.filterSpec.min_size = atom.lower; plan.filterSpec.max_size = atom.upper
+                        plan.filterSpec.filter_mask |= 4
+                    } else {
+                        plan.filterSpec.min_size = max(plan.filterSpec.min_size, atom.lower)
+                        plan.filterSpec.max_size = min(plan.filterSpec.max_size, atom.upper)
+                        if plan.filterSpec.min_size > plan.filterSpec.max_size { plan.impossible = true }
+                    }
+                case .modified:
+                    let lo = UInt32(clamping: atom.lower), hi = UInt32(clamping: atom.upper)
+                    if (plan.filterSpec.filter_mask & 8) == 0 {
+                        plan.filterSpec.min_mtime = lo; plan.filterSpec.max_mtime = hi
+                        plan.filterSpec.filter_mask |= 8
+                    } else {
+                        plan.filterSpec.min_mtime = max(plan.filterSpec.min_mtime, lo)
+                        plan.filterSpec.max_mtime = min(plan.filterSpec.max_mtime, hi)
+                        if plan.filterSpec.min_mtime > plan.filterSpec.max_mtime { plan.impossible = true }
+                    }
+                case .depth:
+                    let lo = UInt8(clamping: atom.lower), hi = UInt8(clamping: atom.upper)
+                    if (plan.filterSpec.filter_mask & 16) == 0 {
+                        plan.filterSpec.min_depth = lo; plan.filterSpec.max_depth = hi
+                        plan.filterSpec.filter_mask |= 16
+                    } else {
+                        plan.filterSpec.min_depth = max(plan.filterSpec.min_depth, lo)
+                        plan.filterSpec.max_depth = min(plan.filterSpec.max_depth, hi)
+                        if plan.filterSpec.min_depth > plan.filterSpec.max_depth { plan.impossible = true }
+                    }
+                case .nameLength:
+                    let lo = UInt32(clamping: atom.lower), hi = UInt32(clamping: atom.upper)
+                    if (plan.filterSpec.filter_mask & 32) == 0 {
+                        plan.filterSpec.min_len = lo; plan.filterSpec.max_len = hi
+                        plan.filterSpec.filter_mask |= 32
+                    } else {
+                        plan.filterSpec.min_len = max(plan.filterSpec.min_len, lo)
+                        plan.filterSpec.max_len = min(plan.filterSpec.max_len, hi)
+                        if plan.filterSpec.min_len > plan.filterSpec.max_len { plan.impossible = true }
+                    }
                 case .path:
                     if atom.pathMask != nil {
                         if clauseEmptyMask { plan.impossible = true }
@@ -678,16 +798,20 @@ public enum Searcher {
                     }
                     return
                 }
-                // Fast path 2: fused C filter + metadata relevance score + histogram (kind:, src/, filesOnly, foldersOnly).
+                // Fast path 2: fused C filter + metadata relevance score + histogram (kind:, ext:, size:, dm:, depth:, len:, src/, filesOnly, foldersOnly).
                 if candidates == nil && plan.drivers == nil && plan.filterCoversAll {
                     let kindMask = options.kind.map { plan.allowedKinds & (1 << $0) } ?? plan.allowedKinds
                     let scoreRel: Int32 = options.sort == .relevance ? 1 : 0
                     let histPtr = bucketMode ? scratch.hist : nil
+                    var spec = plan.filterSpec
+                    let hasSpec = spec.filter_mask != 0
                     var resume = UInt32(e0), batch = 0
                     while resume < e1 {
                         if batch > 0 && isCancelled() { cancelled = true; return }
-                        let count = sift_filter_score_entries(resume, UInt32(e1), store.flags, store.kind, store.depth, store.mtime,
-                                                              kindMask, plan.requiredPath, scoreRel, now, scratch.rankedOut, 4096, &resume, histPtr)
+                        let count = withUnsafePointer(to: &spec) { specPtr in
+                            sift_filter_score_entries(resume, UInt32(e1), store.flags, store.kind, store.depth, store.mtime,
+                                                      kindMask, plan.requiredPath, hasSpec ? specPtr : nil, scoreRel, now, scratch.rankedOut, 4096, &resume, histPtr)
+                        }
                         if count > 0 { scratch.ranked.append(contentsOf: UnsafeBufferPointer(start: scratch.rankedOut, count: count)) }
                         batch += 1
                     }
@@ -770,7 +894,7 @@ public enum Searcher {
                 maxB = k
             }
             result.minBucket = minB; result.maxBucket = maxB
-            result.hist = Array(UnsafeBufferPointer(start: scratch.hist, count: scoreBuckets))
+            result.hist = minB <= maxB ? Array(UnsafeBufferPointer(start: scratch.hist.advanced(by: minB), count: maxB - minB + 1)) : []
             return result
         }
         let prefixCapacity = sortAll || count <= 50_000 ? count : min(count, 5000)

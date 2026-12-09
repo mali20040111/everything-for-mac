@@ -84,7 +84,7 @@ final class UpdateManager: ObservableObject {
         var request = URLRequest(url: releasesAPIURL)
         request.timeoutInterval = 15
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("MacEverythingTurbo/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Everything/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await URLSession.shared.data(for: request)

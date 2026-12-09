@@ -30,7 +30,7 @@ final class CursorTopicImporter {
 
         let sql: AITopicSQL
         do {
-            sql = try openReadOnly(dbURL)
+            sql = try AITopicSQL.openReadOnlySource(dbURL)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -38,14 +38,23 @@ final class CursorTopicImporter {
             return
         }
 
-        guard (try? sql.tables().contains("cursorDiskKV")) == true else {
+        let tables: Set<String>
+        do {
+            tables = try sql.tables()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            complete = false
+            return
+        }
+        guard tables.contains("cursorDiskKV") else {
             if complete { try index.reconcile(provider: .cursor, topics: [], files: []) }
             return
         }
 
         var sessions: [SessionMeta] = []
         do {
-            let stmt = try sql.prepare("SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'")
+            let stmt = try sql.prepare("SELECT key, value FROM cursorDiskKV WHERE key >= 'composerData:' AND key < 'composerData;'")
             while try stmt.next() {
                 try checkpoint()
                 let key = stmt.text(0)
@@ -99,7 +108,7 @@ final class CursorTopicImporter {
                     archived: archived,
                     excerpt: ""
                 )
-                let stamp = "cur1:\(id):\(Int64(modified)):\(bubbleIDs.count):\(inlineMessages.count)"
+                let stamp = "cur2:\(id):\(Int64((modified * 1000).rounded())):\(bubbleIDs.count):\(inlineMessages.count)"
                 sessions.append(SessionMeta(topic: topic, bubbleIDs: bubbleIDs, inlineMessages: inlineMessages, stamp: stamp))
             }
         } catch is CancellationError {
@@ -127,7 +136,14 @@ final class CursorTopicImporter {
         if metadataOnly { return }
 
         sessions.sort { $0.topic.modified > $1.topic.modified }
-        let bubbleStmt = try? sql.prepare("SELECT value FROM cursorDiskKV WHERE key = ?")
+        let bubbleStmt: AITopicStatement?
+        do {
+            bubbleStmt = try sql.prepare("SELECT value FROM cursorDiskKV WHERE key = ?")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            bubbleStmt = nil
+        }
         for var session in sessions {
             try checkpoint()
             let cursorPath = "cursor:\(session.topic.id)"
@@ -135,12 +151,23 @@ final class CursorTopicImporter {
                 continue
             }
             var messages: [(key: String, body: String, user: Bool)] = []
-            if !session.bubbleIDs.isEmpty, let bubbleStmt {
+            if !session.bubbleIDs.isEmpty {
+                guard let bubbleStmt else { continue }
+                var readFailed = false
                 for bid in session.bubbleIDs {
                     try checkpoint()
                     sqlite3_reset(bubbleStmt.handle)
                     bubbleStmt.bind(["bubbleId:\(session.topic.id):\(bid)"])
-                    guard (try? bubbleStmt.next()) == true,
+                    let hasRow: Bool
+                    do {
+                        hasRow = try bubbleStmt.next()
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        readFailed = true
+                        break
+                    }
+                    guard hasRow,
                           let raw = sqlite3_column_blob(bubbleStmt.handle, 0) else { continue }
                     let len = Int(sqlite3_column_bytes(bubbleStmt.handle, 0))
                     guard len > 0 else { continue }
@@ -151,6 +178,7 @@ final class CursorTopicImporter {
                     let typeCode = (obj["type"] as? NSNumber)?.intValue ?? 0
                     messages.append((key: "cur:\(bid)", body: text, user: typeCode == 1))
                 }
+                if readFailed { continue }
             } else {
                 messages = session.inlineMessages
             }
@@ -174,14 +202,6 @@ final class CursorTopicImporter {
             }
             progress()
         }
-    }
-
-    private func openReadOnly(_ url: URL) throws -> AITopicSQL {
-        if let direct = try? AITopicSQL(url, readOnly: true), (try? direct.tables().contains("cursorDiskKV")) == true {
-            return direct
-        }
-        let escaped = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
-        return try AITopicSQL(uri: "file:\(escaped)?mode=ro&immutable=1")
     }
 
     private static func extractBubbleText(_ object: [String: Any]) -> String {

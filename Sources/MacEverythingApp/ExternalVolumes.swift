@@ -16,11 +16,12 @@ struct ExternalVolume: Equatable {
     var optical = false
     var roles: [String] = []
 
+    private static let hiddenRoles: Set<String> = ["preboot", "recovery", "vm", "update", "xart", "hardware", "backup"]
+
     func eligible(allowDiskImages: Bool = false) -> Bool {
         guard UUID(uuidString: uuid) != nil, local, !startup, visible, !timeMachine, !(optical && !writable),
               !diskImage || allowDiskImages else { return false }
-        let hidden = Set(["preboot", "recovery", "vm", "update", "xart", "hardware", "backup"])
-        return !roles.contains { hidden.contains($0.lowercased()) }
+        return !roles.contains { Self.hiddenRoles.contains($0.lowercased()) }
             && path != "/" && !path.hasPrefix("/System/Volumes/")
     }
 }

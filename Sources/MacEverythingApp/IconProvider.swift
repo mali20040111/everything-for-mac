@@ -6,6 +6,7 @@ import MacEverythingCore
 final class IconProvider {
     private let paths = NSCache<NSString, NSImage>()
     private var extensions: [String: NSImage] = [:]
+    private var failedThumbnails = Set<String>()
     private var pending: [String: [(NSImage) -> Void]] = [:]
     private let queue = DispatchQueue(label: "com.mali.maceverything.icons", qos: .utility)
     var isIdle: Bool { pending.isEmpty }
@@ -13,6 +14,7 @@ final class IconProvider {
     func thumbnail(path: String, modified: Date, completion: @escaping (NSImage) -> Void) {
         let key = "thumbnail:" + path + String(modified.timeIntervalSince1970)
         if let cached = paths.object(forKey: key as NSString) { completion(cached); return }
+        if failedThumbnails.contains(key) { return }
         if pending[key] != nil { pending[key]!.append(completion); return }
         pending[key] = [completion]
         queue.async { [weak self] in
@@ -21,7 +23,11 @@ final class IconProvider {
             DispatchQueue.main.async {
                 guard let self else { return }
                 let callbacks = self.pending.removeValue(forKey: key) ?? []
-                guard let cg else { return }
+                guard let cg else {
+                    if self.failedThumbnails.count >= 500 { self.failedThumbnails.removeAll(keepingCapacity: true) }
+                    self.failedThumbnails.insert(key)
+                    return
+                }
                 let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
                 self.paths.setObject(image, forKey: key as NSString); callbacks.forEach { $0(image) }
             }
@@ -41,7 +47,10 @@ final class IconProvider {
         }
         let generic: NSImage
         if let cached = extensions[key] { generic = cached }
-        else { generic = NSWorkspace.shared.icon(for: type); extensions[key] = generic }
+        else {
+            if extensions.count >= 256 { extensions.removeAll(keepingCapacity: true) }
+            generic = NSWorkspace.shared.icon(for: type); extensions[key] = generic
+        }
         guard resolveFileIcon, directory || package || kind == 2 else { return generic }
         if let image = paths.object(forKey: path as NSString) { return image }
         if pending[path] != nil { pending[path]!.append(completion); return generic }

@@ -3,7 +3,7 @@ import QuartzCore
 import MacEverythingCore
 
 private final class KeyHint: FlippedView {
-    var key: String { didSet { needsLayout = true; needsDisplay = true } }
+    var key: String { didSet { if key != oldValue { needsLayout = true; needsDisplay = true } } }
     private let label = Theme.label(11.5, .regular, .tertiaryLabelColor)
     private let keyFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
     private var capWidth: CGFloat { max(18, Theme.textWidth(key, font: keyFont) + 10) }
@@ -31,13 +31,13 @@ final class FooterBar: FlippedView {
     private let settings = SettingsButton()
     var onSettings: (() -> Void)?
     private let syntax = KeyHint("⌘/", L10n.text("hint.syntax"))
-    var fileActions = true { didSet { hints[3].localize(L10n.text(fileActions ? "hint.copy" : "hint.copyResult")); needsLayout = true } }
-    var spacePreview = false { didSet { updatePreviewKey() } }
+    var fileActions = true { didSet { if fileActions != oldValue { hints[3].localize(L10n.text(fileActions ? "hint.copy" : "hint.copyResult")); needsLayout = true } } }
+    var spacePreview = false { didSet { if spacePreview != oldValue { updatePreviewKey() } } }
     var previewKey: String { spacePreview ? L10n.text("hint.space") : "⌘Y" }
     private func updatePreviewKey() { hints[2].key = previewKey; needsLayout = true }
-    var warning = false { didSet { status.textColor = warning ? .systemOrange : .tertiaryLabelColor; needsLayout = true } }
-    var text: String { get { status.stringValue } set { status.stringValue = newValue } }
-    var actionable = false { didSet { hints.forEach { $0.isHidden = !actionable }; needsLayout = true } }
+    var warning = false { didSet { if warning != oldValue { status.textColor = warning ? .systemOrange : .tertiaryLabelColor; needsLayout = true } } }
+    var text: String { get { status.stringValue } set { if status.stringValue != newValue { status.stringValue = newValue } } }
+    var actionable = false { didSet { if actionable != oldValue { hints.forEach { $0.isHidden = !actionable }; needsLayout = true } } }
     override init(frame: NSRect) {
         super.init(frame: frame)
         status.wantsLayer = true; toast.wantsLayer = true; toast.alphaValue = 0

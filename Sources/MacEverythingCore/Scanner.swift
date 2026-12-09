@@ -124,9 +124,9 @@ public final class Scanner {
     }
     private func excluded(_ path: [UInt8]) -> Bool {
         path.withUnsafeBufferPointer {
-            let excluded = config.isExcluded(path: $0)
-            if excluded, let reason = config.exclusionReason(path: $0) { record(reason, $0) }
-            return excluded
+            let check = config.checkExcluded(path: $0)
+            if let reason = check.reason { record(reason, $0) }
+            return check.excluded
         }
     }
     public func run() -> ScanOutput? {
@@ -243,9 +243,9 @@ public final class Scanner {
                                             length += raw.count
                                         }
                                         let span = UnsafeBufferPointer(start: path.baseAddress, count: length)
-                                        let excluded = config.isExcluded(path: span, isDirectory: false)
-                                        if excluded, let reason = config.exclusionReason(path: span, isDirectory: false) { record(reason, span) }
-                                        return excluded
+                                        let check = config.checkExcluded(path: span, isDirectory: false)
+                                        if let reason = check.reason { record(reason, span) }
+                                        return check.excluded
                                     }
                                     if isExcluded { continue }
                                 }

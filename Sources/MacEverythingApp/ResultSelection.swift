@@ -88,6 +88,13 @@ enum ResultRowIdentity {
     case additional(String)
     case file(sourceID: String, store: IndexStore, id: UInt32, path: String)
 
+    var cacheKey: String {
+        switch self {
+        case .additional(let id): return "a:" + id
+        case .file(let sourceID, _, let id, _): return "f:\(sourceID):\(id)"
+        }
+    }
+
     func resolve(in result: SearchPresentation) -> Int? {
         switch self {
         case .additional(let id):

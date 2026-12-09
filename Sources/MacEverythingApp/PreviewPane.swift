@@ -18,9 +18,29 @@ final class PreviewPane: FlippedView {
     private let pathLabel = Theme.label(11, .regular, .tertiaryLabelColor)
 
     private let ioQueue = DispatchQueue(label: "com.mali.maceverything.preview", qos: .userInitiated)
+    private let stateLock = NSLock()
     private var generation = 0
+    private var activeThumbnailRequest: QLThumbnailGenerator.Request?
     private var pendingWork: DispatchWorkItem?
     private var currentKey: String?
+    private var lastFileItem: ResultItem?
+    private var lastTopic: (item: AdditionalSearchItem, loader: ((@escaping (String, [String]) -> Void) -> Void)?)?
+
+    private func nextToken() -> Int {
+        stateLock.lock()
+        generation += 1
+        let token = generation
+        let request = activeThumbnailRequest
+        activeThumbnailRequest = nil
+        stateLock.unlock()
+        if let request { QLThumbnailGenerator.shared.cancel(request) }
+        return token
+    }
+
+    private func isCurrent(_ token: Int) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return generation == token
+    }
 
     private static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tiff", "tif", "icns", "ico", "avif", "svg"
@@ -99,9 +119,20 @@ final class PreviewPane: FlippedView {
         pathLabel.frame = NSRect(x: 14, y: contentHeight + px + 44, width: max(0, w - 28), height: 15)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        reloadCurrent()
+    }
+
+    func reloadCurrent() {
+        currentKey = nil
+        if let item = lastFileItem { show(file: item, immediate: true) }
+        else if let topic = lastTopic { show(topic: topic.item, loader: topic.loader) }
+    }
+
     func clear() {
         pendingWork?.cancel(); pendingWork = nil
-        generation += 1; currentKey = nil
+        _ = nextToken(); currentKey = nil; lastFileItem = nil; lastTopic = nil
         imageView.image = nil; imageView.isHidden = true
         textView.string = ""; scrollView.isHidden = true
         emptyLabel.stringValue = L10n.text("preview.empty"); emptyLabel.isHidden = false
@@ -109,12 +140,12 @@ final class PreviewPane: FlippedView {
     }
 
     func show(file item: ResultItem, immediate: Bool = false) {
-        let key = "file:\(item.source.id):\(item.source.isOnline):\(item.size):\(item.path):\(item.modified.timeIntervalSince1970)"
+        let key = "file:\(item.source.id):\(item.source.isOnline):\(item.size):\(item.path):\(item.modified.timeIntervalSince1970):\(Theme.dark(self)):\(L10n.chinese)"
         if key == currentKey { return }
         currentKey = key
+        lastFileItem = item; lastTopic = nil
         pendingWork?.cancel()
-        generation += 1
-        let token = generation
+        let token = nextToken()
 
         titleLabel.stringValue = item.name
         let kindText = item.kind == 2 ? L10n.text("meta.app") : (item.flags & SiftFlag.dir != 0 && item.flags & SiftFlag.package == 0 ? L10n.text("meta.folder") : Presentation.sizeText(item.size))
@@ -136,12 +167,12 @@ final class PreviewPane: FlippedView {
     }
 
     func show(topic item: AdditionalSearchItem, loader: ((@escaping (String, [String]) -> Void) -> Void)?) {
-        let key = "topic:\(item.id)"
+        let key = "topic:\(item.id):\(item.modified.timeIntervalSince1970):\(L10n.chinese)"
         if key == currentKey { return }
         currentKey = key
+        lastFileItem = nil; lastTopic = (item, loader)
         pendingWork?.cancel()
-        generation += 1
-        let token = generation
+        let token = nextToken()
 
         titleLabel.stringValue = item.title
         let dateText = item.modified == Date.distantPast ? "" : Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
@@ -152,7 +183,7 @@ final class PreviewPane: FlippedView {
         showPlainText(initialText, monospaced: false)
 
         loader? { [weak self] project, messages in
-            guard let self, self.generation == token else { return }
+            guard let self, self.isCurrent(token) else { return }
             if !project.isEmpty {
                 self.pathLabel.stringValue = Presentation.abbreviate(path: project, home: NSHomeDirectory())
             }
@@ -188,7 +219,7 @@ final class PreviewPane: FlippedView {
 
     private func deliver(_ token: Int, _ body: @escaping (PreviewPane) -> Void) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.generation == token else { return }
+            guard let self, self.isCurrent(token) else { return }
             body(self)
         }
     }
@@ -200,7 +231,7 @@ final class PreviewPane: FlippedView {
         let isDark = Theme.dark(self)
 
         ioQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isCurrent(token) else { return }
             guard FileManager.default.fileExists(atPath: path) else { self.deliver(token) { $0.showMessage(L10n.text("preview.missing")) }; return }
             if isFolder { let listing = Self.folderPreview(url); self.deliver(token) { $0.showAttributedText(listing) }; return }
             if Self.imageExtensions.contains(ext), let (image, dims) = Self.loadImage(url) {
@@ -211,6 +242,7 @@ final class PreviewPane: FlippedView {
                 return
             }
             if ext == "pdf", let doc = PDFDocument(url: url), let page = doc.page(at: 0) {
+                guard self.isCurrent(token) else { return }
                 let thumb = page.thumbnail(of: NSSize(width: 720, height: 960), for: .cropBox), pages = doc.pageCount
                 self.deliver(token) {
                     $0.subtitleLabel.stringValue = L10n.text("preview.pages", String(pages)) + " · " + $0.subtitleLabel.stringValue
@@ -225,12 +257,19 @@ final class PreviewPane: FlippedView {
             let knownText = Self.textExtensions.contains(ext) || Self.textFilenames.contains(lowerName)
             if item.flags & SiftFlag.package == 0 && (knownText || item.size <= 20 * 1024 * 1024),
                let (text, truncated) = Self.readUTF8Sample(url, requireKnown: !knownText) {
+                guard self.isCurrent(token) else { return }
                 let styled = Self.highlightText(text, ext: ext, truncated: truncated, dark: isDark)
                 self.deliver(token) { $0.showAttributedText(styled) }; return
             }
+            guard self.isCurrent(token) else { return }
             let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 512, height: 512), scale: 2, representationTypes: .thumbnail)
+            self.stateLock.lock()
+            let stillValid = self.generation == token
+            if stillValid { self.activeThumbnailRequest = request }
+            self.stateLock.unlock()
+            guard stillValid else { return }
             QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [weak self] rep, _ in
-                guard let self else { return }
+                guard let self, self.isCurrent(token) else { return }
                 let image = rep?.nsImage ?? NSWorkspace.shared.icon(forFile: path)
                 self.deliver(token) { $0.showImage(image) }
             }
@@ -265,16 +304,19 @@ final class PreviewPane: FlippedView {
     }
 
     private static func folderPreview(_ url: URL) -> NSAttributedString {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .isHiddenKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
         let keySet = Set(keys)
-        let entries = ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])) ?? []).map { child -> (name: String, isDir: Bool, size: Int) in
+        let rawChildren = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])) ?? []
+        let totalCount = rawChildren.count
+        let inspectCap = 1000
+        let entries = rawChildren.prefix(inspectCap).map { child -> (name: String, isDir: Bool, size: Int) in
             let vals = try? child.resourceValues(forKeys: keySet)
             return (child.lastPathComponent, vals?.isDirectory == true, vals?.fileSize ?? 0)
         }.sorted { a, b in a.isDir != b.isDir ? a.isDir : a.name.localizedStandardCompare(b.name) == .orderedAscending }
         let result = NSMutableAttributedString()
         let headerFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let bodyFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        result.append(NSAttributedString(string: L10n.text("preview.folderItems", String(entries.count)) + "\n\n",
+        result.append(NSAttributedString(string: L10n.text("preview.folderItems", Presentation.countText(totalCount)) + "\n\n",
                                          attributes: [.font: headerFont, .foregroundColor: NSColor.secondaryLabelColor]))
         let limit = 80
         for child in entries.prefix(limit) {
@@ -284,8 +326,8 @@ final class PreviewPane: FlippedView {
             }
             result.append(NSAttributedString(string: "\n", attributes: [.font: bodyFont]))
         }
-        if entries.count > limit {
-            result.append(NSAttributedString(string: "\n" + L10n.text("preview.moreItems", String(entries.count - limit)),
+        if totalCount > limit {
+            result.append(NSAttributedString(string: "\n" + L10n.text("preview.moreItems", Presentation.countText(totalCount - limit)),
                                              attributes: [.font: headerFont, .foregroundColor: NSColor.tertiaryLabelColor]))
         }
         return result
@@ -302,16 +344,23 @@ final class PreviewPane: FlippedView {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readData(ofLength: 64 * 1024)
+        let maxRead = 64 * 1024
+        let data = pipe.fileHandleForReading.readData(ofLength: maxRead)
+        let truncatedStream = data.count == maxRead
         if process.isRunning { process.terminate() }
         process.waitUntilExit()
         let text = String(decoding: data, as: UTF8.self)
-        let lines = text.split(separator: "\n").map(String.init)
+        var lines = text.split(separator: "\n").map(String.init)
+        if truncatedStream && lines.count > 1 && data.last != 10 { lines.removeLast() }
         guard !lines.isEmpty else { return nil }
         let limit = 100
-        var out = L10n.text("preview.archiveEntries", String(lines.count)) + "\n\n"
+        let countLabel = truncatedStream ? "\(lines.count)+" : String(lines.count)
+        var out = L10n.text("preview.archiveEntries", countLabel) + "\n\n"
         out += lines.prefix(limit).joined(separator: "\n")
-        if lines.count > limit { out += "\n\n" + L10n.text("preview.moreItems", String(lines.count - limit)) }
+        if lines.count > limit {
+            let more = truncatedStream ? "\(lines.count - limit)+" : String(lines.count - limit)
+            out += "\n\n" + L10n.text("preview.moreItems", more)
+        }
         return out
     }
 
@@ -383,36 +432,43 @@ final class PreviewPane: FlippedView {
                 // Highlight quoted string literals and language keywords on the line.
                 var inQuote: UInt16 = 0
                 var quoteStart = 0
-                let chars = Array(line.utf16)
-                var i = 0
-                while i < chars.count {
-                    let c = chars[i]
+                let lineStart = lineRange.location, lineEnd = NSMaxRange(lineRange)
+                var pos = lineStart
+                while pos < lineEnd {
+                    let c = ns.character(at: pos)
                     if inQuote != 0 {
-                        if c == 92 { i += 2; continue } // backslash escape
+                        if c == 92 { pos += 2; continue } // backslash escape
                         if inQuote == c {
-                            result.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: lineRange.location + quoteStart, length: i - quoteStart + 1))
+                            result.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: quoteStart, length: pos - quoteStart + 1))
                             inQuote = 0
                         }
-                        i += 1; continue
+                        pos += 1; continue
                     }
                     if c == 34 || c == 39 { // " or '
                         inQuote = c
-                        quoteStart = i; i += 1; continue
+                        quoteStart = pos; pos += 1; continue
                     }
-                    if c == 47 && i + 1 < chars.count && chars[i + 1] == 47 { // //
-                        result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: lineRange.location + i, length: chars.count - i))
+                    if c == 47 && pos + 1 < lineEnd && ns.character(at: pos + 1) == 47 { // //
+                        result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: pos, length: lineEnd - pos))
                         break
                     }
                     if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 {
-                        let start = i
-                        while i < chars.count && ((chars[i] >= 65 && chars[i] <= 90) || (chars[i] >= 97 && chars[i] <= 122) || (chars[i] >= 48 && chars[i] <= 57) || chars[i] == 95) { i += 1 }
-                        let word = ns.substring(with: NSRange(location: lineRange.location + start, length: i - start))
-                        if codeKeywords.contains(word) {
-                            result.addAttributes([.font: boldFont, .foregroundColor: keywordColor], range: NSRange(location: lineRange.location + start, length: i - start))
+                        let start = pos
+                        while pos < lineEnd {
+                            let ch = ns.character(at: pos)
+                            if (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch == 95 { pos += 1 }
+                            else { break }
+                        }
+                        let len = pos - start
+                        if len >= 2 && len <= 9 {
+                            let word = ns.substring(with: NSRange(location: start, length: len))
+                            if codeKeywords.contains(word) {
+                                result.addAttributes([.font: boldFont, .foregroundColor: keywordColor], range: NSRange(location: start, length: len))
+                            }
                         }
                         continue
                     }
-                    i += 1
+                    pos += 1
                 }
             }
             offset = NSMaxRange(lineRange)

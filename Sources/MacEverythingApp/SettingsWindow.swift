@@ -131,12 +131,13 @@ final class SettingsModel: ObservableObject {
         } else { nextCount = 0; nextScanDate = nil }
         if indexedCount != nextCount { indexedCount = nextCount }
         if scanDate != nextScanDate { scanDate = nextScanDate }
-        for source in additionalSources?() ?? [] {
+        let extraSources = additionalSources?() ?? []
+        for source in extraSources {
             var excludedTypes = CoverageStats()
             excludedTypes.buckets[.fileType] = source.store.read { source.store.coverage[.fileType] }
             stats.merge(excludedTypes)
         }
-        if !snapshot { stats.refreshVolumes(excluding: Set((additionalSources?() ?? []).filter(\.isOnline).map { $0.store.rootPath })) }
+        if !snapshot { stats.refreshVolumes(excluding: Set(extraSources.filter(\.isOnline).map { $0.store.rootPath })) }
         if coverage != stats { coverage = stats }
         if wasGranted != granted {
             _ = onPermissionChange?(granted)
@@ -553,7 +554,6 @@ private final class RecorderButton: NSButton {
 }
 
 final class SettingsWindow: NSWindow {
-    weak var settingsModel: SettingsModel?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // The accessory app has no Edit menu to dispatch field-editor commands.
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -585,7 +585,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             (externalDrives?.searchSources() ?? []) + (appExtension?.searchSources() ?? [])
         }
         let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: model.contentHeight), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.settingsModel = model
         window.title = L10n.text("settings.title"); window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self

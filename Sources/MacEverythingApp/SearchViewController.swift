@@ -94,6 +94,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     let frecency: FrecencyStore
     private let queue = DispatchQueue(label: "com.mali.maceverything.search", qos: .userInteractive)
     private let generation = SearchGeneration(), cache = SearchCache()
+    private var lastBackgroundIndexing: Bool?
     private var timer: Timer?
     private var stateView: NSView?
     private var languageObserver: NSObjectProtocol?
@@ -208,6 +209,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         searchField.ghostSuffix = nil
         previewPane?.clear()
         additionalSearchProvider?.visibilityChanged(false)
+        updateProgressTimer()
     }
     private let additionalQueue = DispatchQueue(label: "com.mali.maceverything.additional", qos: .userInitiated)
     private let supplementQueue = DispatchQueue(label: "com.mali.maceverything.supplement", qos: .userInteractive)
@@ -294,7 +296,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             guard let self else { return }
             self.quickLook.refresh()
             self.refreshPreviewPane()
-            self.footer.fileActions = !self.results.selectedItems.isEmpty || self.results.selectedAdditional == nil
+            self.footer.fileActions = self.results.hasSelectedFile || self.results.selectedAdditional == nil
             if let item = self.results.selectedItem {
                 self.selectionAnchor = (item.source.id, item.source.store, item.id, item.path)
             }
@@ -329,10 +331,22 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         setState(.indexing)
         if !snapshot {
             filters.options = SettingsPreferences.searchOptions()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refreshProgress() }
         }
         localize()
         refreshAdditionalFilter()
+        updateProgressTimer()
+    }
+    private func updateProgressTimer() {
+        guard !snapshot else { return }
+        let panelVisible = view.window?.isVisible == true
+        let busy = additionalPending || manager?.state == .loading || manager?.state == .scanning || manager?.isRescanning == true
+        if panelVisible && busy {
+            if timer == nil {
+                timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refreshProgress() }
+            }
+        } else if let activeTimer = timer {
+            activeTimer.invalidate(); timer = nil
+        }
     }
     deinit {
         timer?.invalidate()
@@ -343,6 +357,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         filters.localize(); footer.localize(); empty.localize(); indexing.localize(); syntax.localize(); results.localize()
         topicFolderBar.localize()
         searchField.localize()
+        previewPane?.reloadCurrent()
         refreshAdditionalFilter()
         if let result = results.result { updateFooter(result) }
         else if stateView === indexing { footer.text = L10n.text("footer.indexing", Presentation.countText(indexing.count)) }
@@ -437,6 +452,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         additionalSearchProvider?.visibilityChanged(true)
         setBrowsing(false)
         supplementaryProvider?.userActivity(visible: true, typing: false)
+        refreshProgress()
         let currentQuery = Query.parse(searchField.text, store: manager?.store)
         let sources = searchSources
         if additionalSearchProvider?.isEnabled != true { additionalPending = false }
@@ -460,15 +476,23 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     private func refreshProgress() {
         if let result = results.result, result.query.isEmpty { updateFooter(result) }
-        searchField.indexing = additionalPending
-        guard let manager else { return }
-        supplementaryProvider?.backgroundIndexingChanged(manager.state == .loading || manager.state == .scanning || manager.isRescanning)
-        additionalSearchProvider?.backgroundIndexingChanged(manager.state == .loading || manager.state == .scanning || manager.isRescanning)
-        searchField.indexing = additionalPending || !filters.additionalSelected && (manager.state == .scanning || manager.isRescanning)
+        guard let manager else {
+            searchField.indexing = additionalPending
+            updateProgressTimer()
+            return
+        }
+        let bgBusy = manager.state == .loading || manager.state == .scanning || manager.isRescanning
+        if lastBackgroundIndexing != bgBusy {
+            lastBackgroundIndexing = bgBusy
+            supplementaryProvider?.backgroundIndexingChanged(bgBusy)
+            additionalSearchProvider?.backgroundIndexingChanged(bgBusy)
+        }
+        searchField.indexing = additionalPending || (!filters.additionalSelected && (manager.state == .scanning || manager.isRescanning))
         if manager.store == nil && !filters.additionalSelected {
             let count = manager.scannedCount
             indexing.updateCount(count); footer.text = L10n.text("footer.indexing", Presentation.countText(count))
         }
+        updateProgressTimer()
     }
     func startSearch(preserveSelection: Bool = false) {
         pendingNewSearch = preserveSelection
@@ -531,9 +555,10 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             }
         }
         let anchor = refresh || preserveSelection ? selectionAnchor : nil
-        let frecencyBoosts = snapshot ? [:] : frecency.allBoosts()
+        let shouldApplyFrecency = !snapshot && !query.isEmpty && options.sort == .relevance && !sources.isEmpty
         queue.async { [weak self] in
             guard let self, self.generation.current(token) else { return }
+            let frecencyBoosts = shouldApplyFrecency ? self.frecency.allBoosts() : [:]
             let found: SearchPresentation
             if sources.isEmpty { found = SearchPresentation(query: query, options: options, additionalOnly: additionalOnly) }
             else if sources.count == 1 && sources[0].id == "startup", let store {
@@ -702,8 +727,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if let store, !additionalSources.isEmpty, let found = MultiSearcher.search(Query.parse(searchField.text, store: store), options: options, in: [SearchSource(id: "startup", displayName: "", isOnline: true, store: store)] + additionalSources) {
             diagnostics = found.query.diagnostics; present(SearchPresentation(found), selection: selection); return
         }
-        guard let store, let found = Searcher.search(Query.parse(searchField.text, store: store), options: options, in: store) else { throw SnapshotError.failed("Cannot search snapshot index") }
-        diagnostics = Query.parse(searchField.text, store: store).diagnostics
+        let parsedQuery = Query.parse(searchField.text, store: store)
+        guard let store, let found = Searcher.search(parsedQuery, options: options, in: store) else { throw SnapshotError.failed("Cannot search snapshot index") }
+        diagnostics = parsedQuery.diagnostics
         snapshotNoAccess = state == "no-access"
         present(found, selection: selection)
         if state == "syntax" { toggleSyntax(true) }
@@ -743,6 +769,11 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if searchField.editor.hasMarkedText() { return false }
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         // A nonactivating panel has no Edit menu to dispatch text shortcuts.
+        if (modifiers == .command || modifiers == [.command, .shift]), key == "z",
+           let editor = searchField.input.currentEditor() as? NSTextView {
+            if modifiers.contains(.shift) { editor.undoManager?.redo() } else { editor.undoManager?.undo() }
+            return true
+        }
         if modifiers == .command, let editor = searchField.input.currentEditor() {
             switch key {
             case "a": editor.selectAll(nil); setBrowsing(false); return true
@@ -820,7 +851,6 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             if modifiers == [.command, .option] { copyPaths(); return true }
             if modifiers == [.command, .shift] { copyNames(); return true }
             if modifiers == .command {
-                if !quickLook.isVisible && (searchField.input.currentEditor()?.selectedRange.length ?? 0 > 0) { return false }
                 copyFiles(); return true
             }
             return false
@@ -950,7 +980,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 let failedCount = targets.count - succeeded.count
                 if !succeeded.isEmpty {
                     self.cache.removeAll()
-                    self.sourceCaches.values.forEach { $0.removeAll() }
+                    self.queue.async { [weak self] in self?.sourceCaches.values.forEach { $0.removeAll() } }
                     if let current = self.results.result,
                        let pruned = current.removingFiles(matching: succeeded.map { ($0.item.source.id, $0.item.source.store, $0.item.id) }) {
                         self.results.refresh(pruned, applyingAvailabilityImmediately: true)

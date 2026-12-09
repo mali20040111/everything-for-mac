@@ -80,7 +80,7 @@ public enum MultiSearcher {
                 if trackScores {
                     mergedScores.withUnsafeMutableBufferPointer { scoreOut in
                         let sOut = scoreOut.baseAddress
-                        var active = results.indices.filter { results[$0].sortedCount > 0 }
+                        let active = results.indices.filter { results[$0].sortedCount > 0 }
                         if active.count == 1 {
                             let s = active[0], n = min(limit, results[s].sortedCount)
                             results[s].items.withUnsafeBufferPointer { src in
@@ -93,55 +93,8 @@ public enum MultiSearcher {
                             }
                             consumed[s] = n
                         } else if active.count > 1 && active.count <= 8 {
-                            var pos = active.map { _ in 0 }
-                            var ends = active.map { results[$0].sortedCount }
-                            var itemPtrs: [UnsafePointer<UInt32>] = []
-                            var scorePtrs: [UnsafePointer<Int32>] = []
-                            itemPtrs.reserveCapacity(active.count); scorePtrs.reserveCapacity(active.count)
-                            for s in active {
-                                itemPtrs.append(results[s].items.withUnsafeBufferPointer { $0.baseAddress! })
-                                scorePtrs.append(results[s].scores.withUnsafeBufferPointer { $0.baseAddress! })
-                            }
-                            withExtendedLifetime(results) {
-                                while cursor < limit && !active.isEmpty {
-                                    if cursor & 16383 == 0 && isCancelled() { aborted = true; return }
-                                    if active.count == 1 {
-                                        let s = active[0], start = pos[0], n = min(limit - cursor, ends[0] - start)
-                                        let src = itemPtrs[0], sc = scorePtrs[0]
-                                        for p in start..<(start + n) {
-                                            base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: s, entryID: src[p]))
-                                            sOut?[cursor] = sc[p]; cursor += 1
-                                        }
-                                        consumed[s] = start + n
-                                        break
-                                    }
-                                    var bestIdx = 0, bestScore = scorePtrs[0][pos[0]]
-                                    var secondScore = Int32.min
-                                    for k in 1..<active.count {
-                                        let sc = scorePtrs[k][pos[k]]
-                                        if sc > bestScore { secondScore = bestScore; bestScore = sc; bestIdx = k }
-                                        else if sc > secondScore { secondScore = sc }
-                                    }
-                                    // Batch-emit consecutive entries from bestIdx while they stay strictly ahead (or tied with earlier source).
-                                    let s = active[bestIdx], src = itemPtrs[bestIdx], sc = scorePtrs[bestIdx]
-                                    let end = ends[bestIdx]
-                                    var p = pos[bestIdx]
-                                    let strict = bestIdx > 0
-                                    repeat {
-                                        base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: s, entryID: src[p]))
-                                        sOut?[cursor] = sc[p]; cursor += 1; p += 1
-                                        if p >= end || cursor >= limit { break }
-                                        let nextScore = sc[p]
-                                        if strict ? (nextScore <= secondScore) : (nextScore < secondScore) { break }
-                                    } while true
-                                    consumed[s] = p
-                                    if p < end { pos[bestIdx] = p }
-                                    else {
-                                        active.remove(at: bestIdx); pos.remove(at: bestIdx); ends.remove(at: bestIdx)
-                                        itemPtrs.remove(at: bestIdx); scorePtrs.remove(at: bestIdx)
-                                    }
-                                }
-                            }
+                            let res = Self.mergeActiveRelevance(active: active, results: results, limit: limit, base: base, sOut: sOut, consumed: &consumed, isCancelled: isCancelled)
+                            cursor = res.cursor; aborted = res.aborted
                             if aborted { initialized = cursor; return }
                         }
                     }
@@ -200,13 +153,43 @@ public enum MultiSearcher {
                     }
                 }
                 sortedCount = cursor
-                for source in results.indices where !query.isEmpty {
-                    let start = consumed[source], end = results[source].items.count
-                    if start >= end { continue }
-                    results[source].items.withUnsafeBufferPointer { src in
-                        for p in start..<end {
-                            if p & 65535 == 0 && isCancelled() { aborted = true; initialized = cursor; return }
-                            base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: source, entryID: src[p])); cursor += 1
+                if !query.isEmpty {
+                    let tailTotal = outCapacity - cursor
+                    if tailTotal >= 32_768 {
+                        struct TailSlice { let source: Int; let srcStart: Int; let dstStart: Int; let count: Int }
+                        var slices: [TailSlice] = []
+                        let chunkSize = 65_536
+                        var dst = cursor
+                        for source in results.indices {
+                            var p = consumed[source]
+                            let end = results[source].items.count
+                            while p < end {
+                                let n = min(chunkSize, end - p)
+                                slices.append(TailSlice(source: source, srcStart: p, dstStart: dst, count: n))
+                                p += n; dst += n
+                            }
+                        }
+                        DispatchQueue.concurrentPerform(iterations: slices.count) { idx in
+                            let slice = slices[idx]
+                            let srcIdx = slice.source, dstBase = base.advanced(by: slice.dstStart)
+                            results[srcIdx].items.withUnsafeBufferPointer { src in
+                                let sPtr = src.baseAddress!.advanced(by: slice.srcStart)
+                                for k in 0..<slice.count {
+                                    dstBase.advanced(by: k).initialize(to: SearchHit(sourceIndex: srcIdx, entryID: sPtr[k]))
+                                }
+                            }
+                        }
+                        cursor = dst
+                    } else {
+                        for source in results.indices {
+                            let start = consumed[source], end = results[source].items.count
+                            if start >= end { continue }
+                            results[source].items.withUnsafeBufferPointer { src in
+                                for p in start..<end {
+                                    if p & 65535 == 0 && isCancelled() { aborted = true; initialized = cursor; return }
+                                    base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: source, entryID: src[p])); cursor += 1
+                                }
+                            }
                         }
                     }
                 }
@@ -217,5 +200,77 @@ public enum MultiSearcher {
             return MultiSearchResult(sources: sources, results: results, items: items, scores: mergedScores, sortedCount: sortedCount, elapsedMs: (CFAbsoluteTimeGetCurrent() - began) * 1000, query: query, total: query.isEmpty ? items.count : nil)
         }
         return mergeLocked(0)
+    }
+
+    private static func mergeActiveRelevance(
+        active initialActive: [Int],
+        results: [SearchResult],
+        limit: Int,
+        base: UnsafeMutablePointer<SearchHit>,
+        sOut: UnsafeMutablePointer<Int32>?,
+        consumed: inout [Int],
+        isCancelled: () -> Bool
+    ) -> (cursor: Int, aborted: Bool) {
+        var itemPtrs: [UnsafePointer<UInt32>] = []
+        var scorePtrs: [UnsafePointer<Int32>] = []
+        itemPtrs.reserveCapacity(initialActive.count)
+        scorePtrs.reserveCapacity(initialActive.count)
+        func runMerge(_ idx: Int, _ ip: inout [UnsafePointer<UInt32>], _ sp: inout [UnsafePointer<Int32>], _ consumed: inout [Int]) -> (Int, Bool) {
+            if idx < initialActive.count {
+                let s = initialActive[idx]
+                return results[s].items.withUnsafeBufferPointer { iBuf in
+                    results[s].scores.withUnsafeBufferPointer { sBuf in
+                        ip.append(iBuf.baseAddress!)
+                        sp.append(sBuf.baseAddress!)
+                        return runMerge(idx + 1, &ip, &sp, &consumed)
+                    }
+                }
+            }
+            var active = initialActive
+            var pos = [Int](repeating: 0, count: active.count)
+            var ends = active.map { results[$0].sortedCount }
+            var iPtrs = ip, sPtrs = sp
+            var cursor = 0
+            while cursor < limit && !active.isEmpty {
+                if cursor & 16383 == 0 && isCancelled() { return (cursor, true) }
+                let count = active.count
+                if count == 1 {
+                    let s = active[0], start = pos[0], n = min(limit - cursor, ends[0] - start)
+                    let src = iPtrs[0], sc = sPtrs[0]
+                    for p in start..<(start + n) {
+                        base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: s, entryID: src[p]))
+                        sOut?[cursor] = sc[p]; cursor += 1
+                    }
+                    consumed[s] = start + n
+                    break
+                }
+                var bestIdx = 0, bestScore = sPtrs[0][pos[0]]
+                var secondScore = Int32.min
+                for k in 1..<count {
+                    let sc = sPtrs[k][pos[k]]
+                    if sc > bestScore { secondScore = bestScore; bestScore = sc; bestIdx = k }
+                    else if sc > secondScore { secondScore = sc }
+                }
+                let s = active[bestIdx], src = iPtrs[bestIdx], sc = sPtrs[bestIdx]
+                let end = ends[bestIdx]
+                var p = pos[bestIdx]
+                let strict = bestIdx > 0
+                repeat {
+                    base.advanced(by: cursor).initialize(to: SearchHit(sourceIndex: s, entryID: src[p]))
+                    sOut?[cursor] = sc[p]; cursor += 1; p += 1
+                    if p >= end || cursor >= limit { break }
+                    let nextScore = sc[p]
+                    if strict ? (nextScore <= secondScore) : (nextScore < secondScore) { break }
+                } while true
+                consumed[s] = p
+                if p < end { pos[bestIdx] = p }
+                else {
+                    active.remove(at: bestIdx); pos.remove(at: bestIdx); ends.remove(at: bestIdx)
+                    iPtrs.remove(at: bestIdx); sPtrs.remove(at: bestIdx)
+                }
+            }
+            return (cursor, false)
+        }
+        return runMerge(0, &itemPtrs, &scorePtrs, &consumed)
     }
 }

@@ -122,11 +122,13 @@ final class HarnessTopicImporter {
             }
             data = decoded
         } else {
-            data = (try? Data(contentsOf: url)) ?? Data()
+            guard let decoded = try? Data(contentsOf: url) else { return }
+            data = decoded
         }
 
         try index.transaction {
             try index.removeMessages(topic.key, prefix: "file:")
+            try index.removeMessages(topic.key, prefix: "cache:")
             var position = 0, ordinal = 0
             while position < data.count {
                 try checkpoint()
@@ -169,12 +171,17 @@ final class HarnessTopicImporter {
     }
 
     private func importFallback(_ lines: [String], topic: inout AITopic) throws {
+        let joined = lines.joined(separator: "\u{1F}")
+        let identity = "dshcache1:\(lines.count):\(AITopicTranscript.fnv1aHex(Data(joined.utf8)[...]))"
+        let cursorPath = "harness-cache:\(topic.id)"
+        if let existing = try index.cursor(cursorPath), existing.identity == identity { return }
         try index.transaction {
             try index.removeMessages(topic.key, prefix: "cache:")
             for (i, body) in lines.enumerated() where !body.isEmpty {
                 try index.message(topic.key, key: "cache:\(i)", body: body)
             }
             try index.upsert(topic)
+            try index.cursor(cursorPath, identity: identity, offset: Int64(lines.count), topic: topic.key, kind: "cache")
         }
     }
 

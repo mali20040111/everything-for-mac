@@ -82,6 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         externalDrives.start()
         appExtension?.start(chinese: L10n.chinese, showSettings: { [weak self] in self?.presentSettings() })
         panel.searchController.onSettings = { [weak self] in self?.showSettings() }
+        panel.searchController.onPreviewPaneToggle = { [weak self] in
+            guard let self else { return }
+            let visible = self.panel.searchController.previewPaneVisible
+            if let model = self.settingsController?.model, model.showPreviewPane != visible {
+                model.showPreviewPane = visible
+            }
+        }
         let fullDiskAccess = Permissions.hasFullDiskAccess()
         var state = WelcomeState(didFinishOnboarding: defaults.bool(forKey: "didFinishOnboarding"), skippedFullDiskAccess: defaults.bool(forKey: "skippedFullDiskAccess"), granted: fullDiskAccess)
         let indexRequest = state.launch()

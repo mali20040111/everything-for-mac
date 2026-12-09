@@ -92,6 +92,16 @@ enum QuerySyntaxHighlighter {
         return attributed
     }
 
+    static func attributes(for kind: TokenKind, mediumFont: NSFont, semiboldFont: NSFont) -> [NSAttributedString.Key: Any]? {
+        switch kind {
+        case .filterName: return [.foregroundColor: NSColor.systemPurple, .font: mediumFont]
+        case .filterArg: return [.foregroundColor: NSColor.systemBlue]
+        case .quoted: return [.foregroundColor: NSColor.systemOrange]
+        case .op: return [.foregroundColor: NSColor.systemRed, .font: semiboldFont]
+        case .word: return nil
+        }
+    }
+
     static func apply(to storage: NSMutableAttributedString, font: NSFont) {
         let full = NSRange(location: 0, length: storage.length)
         guard full.length > 0 else { return }
@@ -99,19 +109,9 @@ enum QuerySyntaxHighlighter {
         let mediumFont = NSFont.systemFont(ofSize: font.pointSize, weight: .medium)
         let semiboldFont = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
         for token in tokenize(storage.string) {
-            guard NSMaxRange(token.range) <= storage.length else { continue }
-            switch token.kind {
-            case .filterName:
-                storage.addAttributes([.foregroundColor: NSColor.systemPurple, .font: mediumFont], range: token.range)
-            case .filterArg:
-                storage.addAttribute(.foregroundColor, value: NSColor.systemBlue, range: token.range)
-            case .quoted:
-                storage.addAttribute(.foregroundColor, value: NSColor.systemOrange, range: token.range)
-            case .op:
-                storage.addAttributes([.foregroundColor: NSColor.systemRed, .font: semiboldFont], range: token.range)
-            case .word:
-                break
-            }
+            guard NSMaxRange(token.range) <= storage.length,
+                  let attrs = attributes(for: token.kind, mediumFont: mediumFont, semiboldFont: semiboldFont) else { continue }
+            storage.addAttributes(attrs, range: token.range)
         }
     }
 
@@ -165,19 +165,9 @@ final class SearchEditor: NSTextView {
             let mediumFont = NSFont.systemFont(ofSize: baseFont.pointSize, weight: .medium)
             let semiboldFont = NSFont.systemFont(ofSize: baseFont.pointSize, weight: .semibold)
             for token in QuerySyntaxHighlighter.tokenize(string) {
-                guard NSMaxRange(token.range) <= full.length else { continue }
-                switch token.kind {
-                case .filterName:
-                    layoutManager.addTemporaryAttributes([.foregroundColor: NSColor.systemPurple, .font: mediumFont], forCharacterRange: token.range)
-                case .filterArg:
-                    layoutManager.addTemporaryAttribute(.foregroundColor, value: NSColor.systemBlue, forCharacterRange: token.range)
-                case .quoted:
-                    layoutManager.addTemporaryAttribute(.foregroundColor, value: NSColor.systemOrange, forCharacterRange: token.range)
-                case .op:
-                    layoutManager.addTemporaryAttributes([.foregroundColor: NSColor.systemRed, .font: semiboldFont], forCharacterRange: token.range)
-                case .word:
-                    break
-                }
+                guard NSMaxRange(token.range) <= full.length,
+                      let attrs = QuerySyntaxHighlighter.attributes(for: token.kind, mediumFont: mediumFont, semiboldFont: semiboldFont) else { continue }
+                layoutManager.addTemporaryAttributes(attrs, forCharacterRange: token.range)
             }
         }
         isHighlighting = false
@@ -194,7 +184,7 @@ private final class GhostOverlayView: NSView {
     var suffix: String = "" { didSet { if suffix != oldValue { needsDisplay = true } } }
     var textOriginX: CGFloat = 0 { didSet { if abs(textOriginX - oldValue) > 0.25 { needsDisplay = true } } }
     var textBaselineY: CGFloat = 0 { didSet { if abs(textBaselineY - oldValue) > 0.25 { needsDisplay = true } } }
-    var font: NSFont = .systemFont(ofSize: 21) { didSet { needsDisplay = true } }
+    var font: NSFont = .systemFont(ofSize: 21) { didSet { if font != oldValue { needsDisplay = true } } }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !suffix.isEmpty else { return }
@@ -279,6 +269,7 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         input.placeholderAttributedString = NSAttributedString(string: placeholder ?? L10n.text("placeholder"), attributes: [.font: input.font!, .foregroundColor: NSColor.placeholderTextColor])
         input.delegate = self
         editor.isFieldEditor = true
+        editor.allowsUndo = true
         editor.onLayoutOrTextChange = { [weak self] in self?.updateGhostOverlay() }
         selectionObserver = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: editor, queue: .main) { [weak self] _ in
             self?.updateGhostOverlay()
@@ -388,7 +379,7 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         input.attributedStringValue = QuerySyntaxHighlighter.attributedString(input.stringValue, font: baseFont)
         onSelectionChange?()
     }
-    func controlTextDidChange(_ obj: Notification) { editor.applySyntaxHighlighting(); updateAccessory(); onChange?(); updateGhostOverlay() }
+    func controlTextDidChange(_ obj: Notification) { updateAccessory(); onChange?() }
     @objc func clearText() { onClear?(); ghostSuffix = nil; text = ""; focus(); onChange?() }
     @objc private func showRecent() { onRecent?() }
     private func accessory(_ view: NSView, visible: Bool) {
@@ -396,7 +387,9 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         view.isHidden = false
         Theme.Motion.opacity(view, to: visible ? 1 : 0, using: animate ? Theme.Motion.basic(Theme.Motion.crossfade) : nil)
         if let layer = view.layer {
-            let frame = layer.frame; layer.anchorPoint = CGPoint(x: 0.5, y: 0.5); layer.frame = frame
+            if layer.anchorPoint != CGPoint(x: 0.5, y: 0.5) {
+                let frame = layer.frame; layer.anchorPoint = CGPoint(x: 0.5, y: 0.5); layer.frame = frame
+            }
             Theme.Motion.animate(layer, "transform.scale", to: visible ? 1 : Theme.Motion.accessoryScale, using: animate ? Theme.Motion.basic(Theme.Motion.crossfade) : nil)
         }
     }

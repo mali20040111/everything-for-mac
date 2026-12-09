@@ -88,14 +88,7 @@ final class AntigravityTopicImporter {
     }
 
     private func loadSummariesDB(_ url: URL, into byID: inout [String: AITopic], excludedSubagents: inout Set<String>) throws {
-        // Antigravity may hold an active WAL lock; immutable read-only URI avoids lock contention.
-        let sql: AITopicSQL
-        if let direct = try? AITopicSQL(url, readOnly: true), (try? direct.tables().contains("conversation_summaries")) == true {
-            sql = direct
-        } else {
-            let escaped = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
-            sql = try AITopicSQL(uri: "file:\(escaped)?mode=ro&immutable=1")
-        }
+        let sql = try AITopicSQL.openReadOnlySource(url)
         guard try sql.tables().contains("conversation_summaries") else { return }
         let columns = try sql.columns("conversation_summaries")
         guard columns.contains("conversation_id") else { return }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MacEverythingCore
 
 struct ExternalDriveSettings: View {
     @ObservedObject var catalog: ExternalDriveCatalog
@@ -45,16 +46,20 @@ struct ExternalDriveSettings: View {
         }
         return NSImage(systemSymbolName: "externaldrive", accessibilityDescription: nil) ?? NSImage()
     }
+    private static let zhDateFormatter: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN"); f.dateFormat = "M月d日"; return f
+    }()
+    private static let enDateFormatter: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US"); f.dateFormat = "MMM d"; return f
+    }()
     private func status(_ row: ExternalDriveCatalog.Row) -> String {
-        let locale = Locale(identifier: chinese ? "zh_CN" : "en_US")
         switch row.status {
         case .connected, .indexing:
-            let number = NumberFormatter(); number.locale = locale; number.numberStyle = .decimal
             return text(row.status == .connected ? "driveConnected" : "driveIndexing",
-                        number.string(from: NSNumber(value: row.count)) ?? String(row.count))
+                        Presentation.countText(row.count))
         case .offline:
-            let date = DateFormatter(); date.locale = locale; date.dateFormat = chinese ? "M月d日" : "MMM d"
-            return text("driveOffline", date.string(from: row.record.lastConnected))
+            let formatter = chinese ? Self.zhDateFormatter : Self.enDateFormatter
+            return text("driveOffline", formatter.string(from: row.record.lastConnected))
         case .disabled: return text("driveDisabled")
         }
     }

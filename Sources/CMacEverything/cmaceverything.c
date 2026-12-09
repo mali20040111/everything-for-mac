@@ -117,17 +117,18 @@ static inline uint32_t locate_entry(const uint32_t *off, uint32_t e, uint32_t e1
     return lo;
 }
 size_t sift_scan_entries(const uint8_t *blob, const uint32_t *off, uint32_t e0, uint32_t e1, const uint8_t *needle, size_t nlen, int cs, uint32_t *out, size_t cap, uint32_t *resume) {
-    uint32_t e=e0; size_t pos=off[e0], end=off[e1], count=0;
-    while (e<e1 && count<cap) {
-        long found=sift_find(blob,end,pos,needle,nlen,cs);
-        if (found<0) { e=e1; break; }
-        size_t p=(size_t)found;
-        e=locate_entry(off,e,e1,p);
-        if (e>=e1) break;
-        if (p+nlen<=off[e+1]) { out[count++]=e++; pos=off[e]; }
-        else pos=p+1;
+    uint32_t e = e0; size_t pos = off[e0], end = off[e1], count = 0;
+    if (!nlen || e0 >= e1 || nlen > end - pos) { *resume = e1; return 0; }
+    while (e < e1 && count < cap) {
+        long found = sift_find(blob, end, pos, needle, nlen, cs);
+        if (found < 0) { e = e1; break; }
+        size_t p = (size_t)found;
+        e = locate_entry(off, e, e1, p);
+        if (e >= e1) break;
+        if (p + nlen <= off[e + 1]) { out[count++] = e++; pos = off[e]; }
+        else pos = p + 1;
     }
-    *resume=e; return count;
+    *resume = e; return count;
 }
 size_t sift_filter_entries(uint32_t e0,uint32_t e1,const uint8_t *flags,
                            const uint8_t *kind,uint16_t kind_mask,
@@ -177,9 +178,14 @@ size_t sift_scan_candidates(const uint32_t *ids,size_t count,const uint8_t *blob
     }
     return hits;
 }
-int sift_has_prefix(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return plen<=len && sift_find(s,plen,0,p,plen,cs)==0; }
-int sift_has_suffix(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return plen<=len && sift_find(s+len-plen,plen,0,p,plen,cs)==0; }
-int sift_equals(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return len==plen && sift_has_prefix(s,len,p,plen,cs); }
+static inline int bytes_eq(const uint8_t *s, const uint8_t *p, size_t n, int cs) {
+    if (cs) return memcmp(s, p, n) == 0;
+    for (size_t i = 0; i < n; i++) if (fold(s[i]) != p[i]) return 0;
+    return 1;
+}
+int sift_has_prefix(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return plen<=len && bytes_eq(s,p,plen,cs); }
+int sift_has_suffix(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return plen<=len && bytes_eq(s+len-plen,p,plen,cs); }
+int sift_equals(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return len==plen && bytes_eq(s,p,plen,cs); }
 int sift_has_ancestor(uint32_t id, const uint32_t *parents, const uint8_t *names,
                       const uint32_t *offsets, const uint8_t *needle, size_t length) {
     for (uint32_t p = parents[id]; p; p = parents[p]) {
@@ -311,6 +317,34 @@ void sift_score_name_batch(const uint32_t *ids,size_t count,const uint8_t *names
         scores[j]=score_meta(b,flags[id],kind[id],depth[id],mtime[id],now);
     }
 }
+static inline uint64_t ext_key_c(const uint8_t *name, size_t len) {
+    size_t i = len;
+    while (i > 0) {
+        i--;
+        if (name[i] == '.') {
+            size_t ext_len = len - i - 1;
+            if (ext_len == 0 || ext_len > 8) return 0;
+            uint64_t key = 0;
+            for (size_t j = i + 1; j < len; j++) {
+                uint8_t c = name[j];
+                if (c >= 128) return 0;
+                key = (key << 8) | (uint64_t)fold(c);
+            }
+            return key;
+        }
+    }
+    return 0;
+}
+static inline int has_no_ext_c(const uint8_t *name, size_t len) {
+    for (size_t i = len; i > 0; ) {
+        i--;
+        if (name[i] == '.') return i == 0 || i == len - 1;
+    }
+    return 1;
+}
+static inline uint64_t decode_size_c(uint32_t c) {
+    return (c & 0x80000000u) == 0 ? (uint64_t)c : ((uint64_t)(c & 0x7fffffffu) << 12);
+}
 size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
                             const uint8_t *flags, const uint8_t *kind,
                             const uint8_t *depth, const uint32_t *mtime,
@@ -320,6 +354,7 @@ size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
                             uint32_t *resume, uint32_t *hist) {
     static const int base[5] = {0, 400, 600, 800, 1000};
     uint32_t e = e0; size_t pos = name_off[e0], end = name_off[e1], count = 0;
+    if (!nlen || e0 >= e1 || nlen > end - pos) { *resume = e1; return 0; }
     while (e < e1 && count < cap) {
         long found = sift_find(names, end, pos, needle, nlen, cs);
         if (found < 0) { e = e1; break; }
@@ -349,14 +384,46 @@ size_t sift_filter_score_entries(uint32_t e0, uint32_t e1,
                                  const uint8_t *flags, const uint8_t *kind,
                                  const uint8_t *depth, const uint32_t *mtime,
                                  uint16_t kind_mask, const uint8_t *path_mask,
+                                 const SiftFilterSpec *spec,
                                  int score_relevance, uint32_t now,
                                  SiftRanked *out, size_t cap,
                                  uint32_t *resume, uint32_t *hist) {
     size_t count = 0;
     uint32_t i = e0;
+    uint8_t fm = spec ? spec->filter_mask : 0;
+    if (!fm) {
+        for (; i < e1 && count < cap; i++) {
+            uint8_t f = flags[i], k = kind[i];
+            if ((f & 8) || !(kind_mask & (1u << k)) || (path_mask && !(path_mask[i] & 1))) continue;
+            int32_t score = score_relevance ? score_meta(400, f, k, depth[i], mtime[i], now) : 0;
+            out[count++] = (SiftRanked){ i, score };
+            if (score_relevance) hist_add(hist, score);
+        }
+        *resume = i;
+        return count;
+    }
     for (; i < e1 && count < cap; i++) {
         uint8_t f = flags[i], k = kind[i];
         if ((f & 8) || !(kind_mask & (1u << k)) || (path_mask && !(path_mask[i] & 1))) continue;
+        if ((fm & 8) && (mtime[i] < spec->min_mtime || mtime[i] > spec->max_mtime)) continue;
+        if ((fm & 16) && (depth[i] < spec->min_depth || depth[i] > spec->max_depth)) continue;
+        if (fm & 4) {
+            uint64_t sz = decode_size_c(spec->size_c[i]);
+            if (sz < spec->min_size || sz > spec->max_size) continue;
+        }
+        if (fm & (1 | 2 | 32)) {
+            size_t start = spec->name_off[i], len = spec->name_off[i + 1] - start;
+            if ((fm & 32) && (len < spec->min_len || len > spec->max_len)) continue;
+            if ((fm & 2) && !has_no_ext_c(spec->names + start, len)) continue;
+            if (fm & 1) {
+                uint64_t ek = ext_key_c(spec->names + start, len);
+                int matched = 0;
+                for (size_t j = 0; j < spec->ext_count; j++) {
+                    if (spec->ext_keys[j] == ek) { matched = 1; break; }
+                }
+                if (!matched) continue;
+            }
+        }
         int32_t score = score_relevance ? score_meta(400, f, k, depth[i], mtime[i], now) : 0;
         out[count++] = (SiftRanked){ i, score };
         if (score_relevance) hist_add(hist, score);
@@ -509,7 +576,7 @@ int sift_read_dir(int fd,void *scratch,size_t scratch_size,maceverything_dirent 
 #undef TAKE
         /* Firmlink source IDs differ from the inode seen by open; capture the target
            through this verified parent before enqueueing the directory. */
-        if(e.type==1 && (e.bsd_flags&SF_FIRMLINK)) {
+        if(e.type==1 && (e.bsd_flags&SF_FIRMLINK) && e.name) {
             struct stat target;
             if(fstatat(fd,e.name,&target,AT_SYMLINK_NOFOLLOW)!=0) e.error=errno;
             else if(!S_ISDIR(target.st_mode)) e.error=ENOTDIR;

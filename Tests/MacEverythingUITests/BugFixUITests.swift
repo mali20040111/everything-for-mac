@@ -106,4 +106,114 @@ final class BugFixUITests: XCTestCase {
         model.rebuild()
         XCTAssertEqual(callbackCount, 1)
     }
+
+    func testMCPConfigManagerPreservesMalformedJSONAndCodexTOMLComments() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingMCPFix-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Malformed / JSONC config file must never be silently clobbered on enable.
+        let jsoncURL = root.appendingPathComponent("opencode.json")
+        let originalJSONC = "{\n  // user comment\n  \"theme\": \"dark\",\n}\n"
+        try originalJSONC.write(to: jsoncURL, atomically: true, encoding: .utf8)
+        MCPConfigManager.setEnabled(true, for: .opencode, at: jsoncURL)
+        XCTAssertEqual(try String(contentsOf: jsoncURL, encoding: .utf8), originalJSONC)
+
+        // Codex TOML disable must remove sub-tables and stop at headers with inline comments.
+        let tomlURL = root.appendingPathComponent("config.toml")
+        let originalTOML = """
+        [mcp_servers.everything]
+        command = "/Applications/Everything.app/Contents/MacOS/everything-mcp"
+        args = []
+
+        [mcp_servers.everything.env]
+        FOO = "bar"
+
+        [model_providers.openai] # custom comment
+        base_url = "https://example.com"
+        """
+        try originalTOML.write(to: tomlURL, atomically: true, encoding: .utf8)
+        XCTAssertTrue(MCPConfigManager.isEnabled(for: .codex, at: tomlURL))
+        MCPConfigManager.setEnabled(false, for: .codex, at: tomlURL)
+        let afterDisable = try String(contentsOf: tomlURL, encoding: .utf8)
+        XCTAssertFalse(afterDisable.contains("mcp_servers.everything"))
+        XCTAssertFalse(afterDisable.contains("FOO"))
+        XCTAssertTrue(afterDisable.contains("[model_providers.openai] # custom comment"))
+        XCTAssertTrue(afterDisable.contains("https://example.com"))
+    }
+
+    func testAITopicProjectSummariesAndProjectFilterBeyond200Topics() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingTopicProjects-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let url = root.appendingPathComponent("index.sqlite")
+        let index = try AITopicIndex(url: url)
+        try index.transaction {
+            try index.upsert(.init(id: "old-proj", provider: .claude, title: "Old Project Chat", project: "/work/legacy", modified: 100))
+            for i in 0..<210 {
+                try index.upsert(.init(id: "recent-\(i)", provider: .claude, title: "Recent \(i)", project: "/work/active", modified: Double(1000 + i)))
+            }
+        }
+        let summaries = try index.projectSummaries(provider: .claude)
+        XCTAssertEqual(summaries["/work/legacy"]?.count, 1)
+        XCTAssertEqual(summaries["/work/active"]?.count, 210)
+
+        let legacyTopics = try index.search("", provider: .claude, project: "/work/legacy", limit: 12)
+        XCTAssertEqual(legacyTopics.topics.map(\.id), ["old-proj"])
+    }
+
+    func testLocalIPCServerStopDoesNotDeadlockAndEnforcesAITopicsDisabled() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingIPCFix-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let dbURL = root.appendingPathComponent("topics.sqlite")
+        let index = try AITopicIndex(url: dbURL)
+        try index.upsert(.init(id: "secret", provider: .claude, title: "Secret Topic", modified: 100))
+        try index.message("claude:secret", key: "m0", body: "private body")
+
+        let suite = "maceverything-ipcfix-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "aiTopicsEnabled")
+        let manager = AITopicManager(defaults: defaults, url: dbURL, locations: .init(home: root), detectProviders: { [.claude] })
+        defer { manager.stop() }
+
+        // Unix domain socket paths on macOS have a 104-byte sun_path limit.
+        let sockPath = "/tmp/ev-ipc-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(sockPath) }
+        let server = LocalIPCServer(socketPath: sockPath, sourcesProvider: { [] }, topics: manager)
+        XCTAssertTrue(server.start())
+
+        // Connect and send read_ai_topic while AI Topics is disabled.
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { Darwin.close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(sockPath.utf8)
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: bytes.count + 1) { dst in
+                for (i, b) in bytes.enumerated() { dst[i] = CChar(bitPattern: b) }
+                dst[bytes.count] = 0
+            }
+        }
+        let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + bytes.count + 1)
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, addrLen) }
+        }
+        XCTAssertEqual(connected, 0)
+        let req = Data("{\"method\":\"read_ai_topic\",\"params\":{\"key\":\"claude:secret\"}}\n".utf8)
+        _ = req.withUnsafeBytes { Darwin.write(fd, $0.baseAddress!, req.count) }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let n = Darwin.read(fd, &buf, buf.count)
+        XCTAssertGreaterThan(n, 0)
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any])
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+
+        // Stopping after serving a client must complete immediately without blocking acceptQueue.
+        server.stop()
+        XCTAssertFalse(server.isRunning)
+    }
 }

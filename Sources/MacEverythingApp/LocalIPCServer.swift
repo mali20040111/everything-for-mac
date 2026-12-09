@@ -47,6 +47,8 @@ final class LocalIPCServer {
         var nosig: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        let currentFlags = fcntl(fd, F_GETFL)
+        if currentFlags >= 0 { _ = fcntl(fd, F_SETFL, currentFlags | O_NONBLOCK) }
 
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -107,7 +109,7 @@ final class LocalIPCServer {
         while true {
             var clientAddr = sockaddr()
             var clientLen = socklen_t(MemoryLayout<sockaddr>.size)
-            let fd = listenFD
+            let fd: Int32 = lock.withLock { listenFD }
             guard fd >= 0 else { return }
             let clientFD = Darwin.accept(fd, &clientAddr, &clientLen)
             if clientFD < 0 {
@@ -135,10 +137,13 @@ final class LocalIPCServer {
             let n = Darwin.read(fd, &buf, buf.count)
             if n < 0 && errno == EINTR { continue }
             if n <= 0 { break }
+            let foundNewline = buf[0..<n].firstIndex(of: 10)
+            if let nl = foundNewline {
+                data.append(buf, count: nl)
+                break
+            }
             data.append(buf, count: n)
-            if data.contains(10) { break }
         }
-        if let nl = data.firstIndex(of: 10) { data = data[..<nl] }
         let responseObj = processRequest(data)
         guard var out = try? JSONSerialization.data(withJSONObject: responseObj) else { return }
         out.append(10)
@@ -193,7 +198,7 @@ final class LocalIPCServer {
             ])
         }
         let summaries = (try? topics.readProviderSummaries()) ?? [:]
-        let installed = topics.installedProviders
+        let installed = topics.installedProvidersSnapshot
         let providers: [[String: Any]] = AITopicProvider.allCases.compactMap { provider in
             let count = summaries[provider]?.count ?? 0
             guard installed.contains(provider) || count > 0 else { return nil }
@@ -242,6 +247,21 @@ final class LocalIPCServer {
         let total: Int
         let elapsedMs: Double
 
+        func makeFileItem(source: SearchSource, id: UInt32) -> [String: Any]? {
+            let store = source.store
+            guard Int(id) < store.count, store.isLive(id) else { return nil }
+            let isDir = (store.flags[Int(id)] & SiftFlag.dir) != 0 && (store.flags[Int(id)] & SiftFlag.package) == 0
+            return [
+                "name": store.name(id),
+                "path": store.path(id),
+                "size": store.size(id),
+                "modified": store.mtime[Int(id)],
+                "kind": Self.kindName(store.kind[Int(id)]),
+                "is_dir": isDir,
+                "source": source.displayName.isEmpty ? "Startup Disk" : source.displayName
+            ]
+        }
+
         if sources.count == 1 {
             let source = sources[0]
             guard let res = Searcher.search(query, options: options, in: source.store) else {
@@ -252,18 +272,7 @@ final class LocalIPCServer {
             let slice = res.items.prefix(limit)
             source.store.read {
                 for id in slice {
-                    let fullPath = source.store.path(id)
-                    let name = source.store.name(id)
-                    let isDir = (source.store.flags[Int(id)] & SiftFlag.dir) != 0 && (source.store.flags[Int(id)] & SiftFlag.package) == 0
-                    items.append([
-                        "name": name,
-                        "path": fullPath,
-                        "size": source.store.size(id),
-                        "modified": source.store.mtime[Int(id)],
-                        "kind": Self.kindName(source.store.kind[Int(id)]),
-                        "is_dir": isDir,
-                        "source": source.displayName.isEmpty ? "Startup Disk" : source.displayName
-                    ])
+                    if let entry = makeFileItem(source: source, id: id) { items.append(entry) }
                 }
             }
         } else {
@@ -272,24 +281,21 @@ final class LocalIPCServer {
             }
             total = res.total
             elapsedMs = res.elapsedMs
-            for hit in res.items.prefix(limit) {
-                let source = res.sources[hit.sourceIndex]
+            let slice = Array(res.items.prefix(limit))
+            var materialized = [[String: Any]?](repeating: nil, count: slice.count)
+            var bySource: [Int: [(pos: Int, id: UInt32)]] = [:]
+            for (pos, hit) in slice.enumerated() {
+                bySource[hit.sourceIndex, default: []].append((pos, hit.entryID))
+            }
+            for (sourceIndex, entries) in bySource {
+                let source = res.sources[sourceIndex]
                 source.store.read {
-                    let id = hit.entryID
-                    let fullPath = source.store.path(id)
-                    let name = source.store.name(id)
-                    let isDir = (source.store.flags[Int(id)] & SiftFlag.dir) != 0 && (source.store.flags[Int(id)] & SiftFlag.package) == 0
-                    items.append([
-                        "name": name,
-                        "path": fullPath,
-                        "size": source.store.size(id),
-                        "modified": source.store.mtime[Int(id)],
-                        "kind": Self.kindName(source.store.kind[Int(id)]),
-                        "is_dir": isDir,
-                        "source": source.displayName.isEmpty ? "Startup Disk" : source.displayName
-                    ])
+                    for (pos, id) in entries {
+                        materialized[pos] = makeFileItem(source: source, id: id)
+                    }
                 }
             }
+            items = materialized.compactMap { $0 }
         }
 
         return [
@@ -339,6 +345,9 @@ final class LocalIPCServer {
     }
 
     private func handleReadAITopic(_ params: [String: Any]) -> [String: Any] {
+        guard topics.isEnabled else {
+            return ["ok": false, "error": "AI Topics search is disabled"]
+        }
         guard let key = params["key"] as? String, !key.isEmpty else {
             return ["ok": false, "error": "Missing required parameter: key"]
         }

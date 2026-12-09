@@ -6,6 +6,7 @@ import CMacEverything
 final class SearchPresentation {
     let single: SearchResult?
     let multiple: MultiSearchResult?
+    private let startupSource: SearchSource?
     private var supplementedRows: [(source: SearchSource, id: UInt32)]?
     private var frecencyPrefix: [(source: SearchSource, id: UInt32, score: Int32)]?
     private var details: [String: [UInt32: SupplementaryHit]] = [:]
@@ -20,15 +21,16 @@ final class SearchPresentation {
     private let additionalOnly: Bool
 
     init(_ result: SearchResult) {
-        single = result; multiple = nil; submittedQuery = result.query; createdAt = result.createdAt
+        single = result; multiple = nil; startupSource = SearchSource(id: "startup", displayName: "", isOnline: true, store: result.store)
+        submittedQuery = result.query; createdAt = result.createdAt
         searchOptions = result.options; additionalOnly = false
     }
     init(_ result: MultiSearchResult) {
-        single = nil; multiple = result; submittedQuery = result.query; createdAt = result.createdAt
+        single = nil; multiple = result; startupSource = nil; submittedQuery = result.query; createdAt = result.createdAt
         searchOptions = result.results.first?.options; additionalOnly = false
     }
     init(query: Query, options: SearchOptions? = nil, additionalOnly: Bool = true) {
-        single = nil; multiple = nil; submittedQuery = query; createdAt = Date()
+        single = nil; multiple = nil; startupSource = nil; submittedQuery = query; createdAt = Date()
         searchOptions = options; self.additionalOnly = additionalOnly
     }
 
@@ -45,7 +47,7 @@ final class SearchPresentation {
     var count: Int { mixedRows?.count ?? fileCount }
     var store: IndexStore? { single?.store ?? multiple?.sources.first?.store }
     var sources: [SearchSource] {
-        single.map { [SearchSource(id: "startup", displayName: "", isOnline: true, store: $0.store)] } ?? multiple?.sources ?? []
+        startupSource.map { [$0] } ?? multiple?.sources ?? []
     }
     private var storeVersions: [UInt64] { single.map { [$0.storeVersion] } ?? multiple?.results.map(\.storeVersion) ?? [] }
 
@@ -56,7 +58,7 @@ final class SearchPresentation {
             let entry = frecencyPrefix[index]
             return (entry.source, entry.id)
         }
-        if let single { return (SearchSource(id: "startup", displayName: "", isOnline: true, store: single.store), single.items[index]) }
+        if let single, let startupSource { return (startupSource, single.items[index]) }
         guard let multiple else { return nil }
         let hit = multiple.items[index]
         return (multiple.sources[hit.sourceIndex], hit.entryID)
@@ -234,7 +236,6 @@ final class SearchPresentation {
         return result
     }
 
-    func withoutAdditional() -> SearchPresentation { copyFiles() }
     var hasAdditional: Bool { !additionalItems.isEmpty }
     func removingUnavailableAdditionalItems(using provider: AdditionalSearchProvider, options: SearchOptions) -> SearchPresentation? {
         guard hasAdditional else { return nil }
@@ -301,9 +302,52 @@ final class SearchPresentation {
         return position.flatMap { mixedRows?.firstIndex(of: $0) ?? $0 }
     }
 
+    func resolveRows(_ identities: [ResultRowIdentity]) -> [String: Int] {
+        guard !identities.isEmpty else { return [:] }
+        if identities.count == 1 {
+            let first = identities[0]
+            if let row = first.resolve(in: self) { return [first.cacheKey: row] }
+            return [:]
+        }
+        var additionalTargets: [String: String] = [:]
+        var fileTargets: [String: [UInt32: String]] = [:]
+        let capturedSources = sources
+        for identity in identities {
+            switch identity {
+            case .additional(let id):
+                additionalTargets[id] = identity.cacheKey
+            case .file(let sourceID, let store, let id, let path):
+                guard let source = capturedSources.first(where: { $0.id == sourceID }) else { continue }
+                let resolved: UInt32? = source.store === store ? id : source.store.read { source.store.hashReady ? source.store.resolve(path: path) : nil }
+                if let resolved { fileTargets[sourceID, default: [:]][resolved] = identity.cacheKey }
+            }
+        }
+        var found: [String: Int] = [:]
+        let totalNeeded = additionalTargets.count + fileTargets.values.reduce(0) { $0 + $1.count }
+        guard totalNeeded > 0 else { return [:] }
+        for i in 0..<count {
+            if let extra = additional(at: i) {
+                if let key = additionalTargets[extra.id] { found[key] = i }
+            } else if let r = row(i), let key = fileTargets[r.source.id]?[r.id] {
+                found[key] = i
+            }
+            if found.count == totalNeeded { break }
+        }
+        return found
+    }
+
     func sameRows(as other: SearchPresentation) -> Bool {
         if mixedRows == nil, other.mixedRows == nil, supplementedRows == nil, other.supplementedRows == nil, frecencyPrefix == nil, other.frecencyPrefix == nil, let single, let rhs = other.single { return single.store === rhs.store && single.items == rhs.items }
         guard count == other.count else { return false }
+        if let aMixed = mixedRows, let bMixed = other.mixedRows,
+           aMixed == bMixed,
+           additionalItems.count == other.additionalItems.count,
+           zip(additionalItems, other.additionalItems).allSatisfy({ $0.id == $1.id }),
+           supplementedRows == nil, other.supplementedRows == nil,
+           frecencyPrefix == nil, other.frecencyPrefix == nil,
+           let single, let rhs = other.single {
+            return single.store === rhs.store && single.items == rhs.items
+        }
         for i in 0..<count {
             if let a = additional(at: i) { if a.id != other.additional(at: i)?.id { return false }; continue }
             guard let a = row(i), let b = other.row(i), a.source.id == b.source.id, a.source.store === b.source.store, a.id == b.id else { return false }

@@ -38,7 +38,7 @@ final class OpenCodeTopicImporter {
     private func refreshSQLite(_ dbURL: URL, metadataOnly: Bool, progress: () -> Void) throws {
         let sql: AITopicSQL
         do {
-            sql = try openReadOnly(dbURL)
+            sql = try AITopicSQL.openReadOnlySource(dbURL)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -46,7 +46,15 @@ final class OpenCodeTopicImporter {
             return
         }
 
-        let tables = (try? sql.tables()) ?? []
+        let tables: Set<String>
+        do {
+            tables = try sql.tables()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            complete = false
+            return
+        }
         guard tables.contains("session") else {
             if complete { try index.reconcile(provider: .opencode, topics: [], files: []) }
             return
@@ -64,7 +72,15 @@ final class OpenCodeTopicImporter {
             }
         }
 
-        let cols = (try? sql.columns("session")) ?? []
+        let cols: Set<String>
+        do {
+            cols = try sql.columns("session")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            complete = false
+            return
+        }
         guard cols.contains("id") else { return }
         let col: (String, String) -> String = { cols.contains($0) ? "COALESCE(\($0), \($1))" : $1 }
 
@@ -140,6 +156,31 @@ final class OpenCodeTopicImporter {
         let msgTable = tables.contains("message") ? "message" : (tables.contains("session_message") ? "session_message" : nil)
         guard partTable != nil || msgTable != nil else { return }
 
+        enum MessageQueryMode { case part(AITopicStatement), message(AITopicStatement) }
+        let queryMode: MessageQueryMode?
+        do {
+            if let partTable {
+                let partCols = try sql.columns(partTable)
+                if partCols.contains("session_id"), partCols.contains("data") {
+                    let idExpr = partCols.contains("id") ? "id" : "rowid"
+                    let orderCol = partCols.contains("time_created") ? "time_created ASC, \(idExpr) ASC" : "\(idExpr) ASC"
+                    queryMode = .part(try sql.prepare("SELECT \(idExpr), data FROM \(partTable) WHERE session_id = ? ORDER BY \(orderCol)"))
+                } else { queryMode = nil }
+            } else if let msgTable {
+                let msgCols = try sql.columns(msgTable)
+                if msgCols.contains("session_id"), msgCols.contains("data") {
+                    let idExpr = msgCols.contains("id") ? "id" : "rowid"
+                    let orderCol = msgCols.contains("time_created") ? "time_created ASC, \(idExpr) ASC" : "\(idExpr) ASC"
+                    queryMode = .message(try sql.prepare("SELECT \(idExpr), data FROM \(msgTable) WHERE session_id = ? ORDER BY \(orderCol)"))
+                } else { queryMode = nil }
+            } else { queryMode = nil }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return
+        }
+        guard let queryMode else { return }
+
         sessions.sort { $0.topic.modified > $1.topic.modified }
         for var entry in sessions {
             try checkpoint()
@@ -149,12 +190,13 @@ final class OpenCodeTopicImporter {
             }
 
             var messages: [(key: String, body: String, user: Bool)] = []
-            if let partTable, let partCols = try? sql.columns(partTable), partCols.contains("session_id"), partCols.contains("data") {
-                let orderCol = partCols.contains("time_created") ? "time_created ASC, id ASC" : "id ASC"
-                let idExpr = partCols.contains("id") ? "id" : "rowid"
-                if let stmt = try? sql.prepare("SELECT \(idExpr), data FROM \(partTable) WHERE session_id = ? ORDER BY \(orderCol)") {
-                    stmt.bind([entry.topic.id])
-                    while (try? stmt.next()) == true {
+            var readFailed = false
+            switch queryMode {
+            case .part(let stmt):
+                sqlite3_reset(stmt.handle); sqlite3_clear_bindings(stmt.handle)
+                stmt.bind([entry.topic.id])
+                do {
+                    while try stmt.next() {
                         try checkpoint()
                         let pid = stmt.text(0)
                         let raw = stmt.text(1)
@@ -167,13 +209,13 @@ final class OpenCodeTopicImporter {
                         let role = (obj["role"] as? String) ?? ""
                         messages.append((key: "oc:\(pid)", body: trimmed, user: role == "user"))
                     }
-                }
-            } else if let msgTable, let msgCols = try? sql.columns(msgTable), msgCols.contains("session_id"), msgCols.contains("data") {
-                let orderCol = msgCols.contains("time_created") ? "time_created ASC, id ASC" : "id ASC"
-                let idExpr = msgCols.contains("id") ? "id" : "rowid"
-                if let stmt = try? sql.prepare("SELECT \(idExpr), data FROM \(msgTable) WHERE session_id = ? ORDER BY \(orderCol)") {
-                    stmt.bind([entry.topic.id])
-                    while (try? stmt.next()) == true {
+                } catch is CancellationError { throw CancellationError() }
+                catch { readFailed = true }
+            case .message(let stmt):
+                sqlite3_reset(stmt.handle); sqlite3_clear_bindings(stmt.handle)
+                stmt.bind([entry.topic.id])
+                do {
+                    while try stmt.next() {
                         try checkpoint()
                         let mid = stmt.text(0)
                         let raw = stmt.text(1)
@@ -184,8 +226,10 @@ final class OpenCodeTopicImporter {
                         guard !body.isEmpty else { continue }
                         messages.append((key: "oc:\(mid)", body: body, user: role == "user"))
                     }
-                }
+                } catch is CancellationError { throw CancellationError() }
+                catch { readFailed = true }
             }
+            if readFailed { continue }
 
             try index.transaction {
                 try index.removeMessages(entry.topic.key, prefix: "oc:")
@@ -211,7 +255,11 @@ final class OpenCodeTopicImporter {
     private func refreshLegacyJSON(storageRoot: URL, metadataOnly: Bool, progress: () -> Void) throws {
         let sessionRoot = storageRoot.appendingPathComponent("session")
         var sessions: [(topic: AITopic, url: URL, stamp: String)] = []
-        if let enumerator = files.enumerator(at: sessionRoot, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
+        var enumFailed = false
+        if let enumerator = files.enumerator(at: sessionRoot, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles], errorHandler: { _, _ in
+            enumFailed = true
+            return true
+        }) {
             for case let url as URL in enumerator where url.pathExtension == "json" {
                 try checkpoint()
                 guard let data = try? Data(contentsOf: url),
@@ -226,7 +274,7 @@ final class OpenCodeTopicImporter {
                     ?? AITopicTranscript.modified(url)
                 let archived = timeObj?["archived"] != nil
                 let topic = AITopic(id: id, provider: .opencode, title: title, project: project, modified: modified, transcript: url.path, archived: archived)
-                sessions.append((topic, url, "ocjson1:\(id):\(Int64(modified))"))
+                sessions.append((topic, url, "ocjson2:\(id):\(Int64((modified * 1000).rounded()))"))
             }
         }
 
@@ -241,7 +289,9 @@ final class OpenCodeTopicImporter {
                 liveKeys.insert(sessions[i].topic.key)
             }
         }
-        try index.reconcile(provider: .opencode, topics: liveKeys, files: [])
+        if !enumFailed {
+            try index.reconcile(provider: .opencode, topics: liveKeys, files: [])
+        }
         progress()
         if metadataOnly { return }
 
@@ -286,18 +336,13 @@ final class OpenCodeTopicImporter {
                     if entry.topic.title.isEmpty && msg.user { entry.topic.title = AITopicTranscript.snippet(msg.body, limit: 120) }
                     if entry.topic.excerpt.isEmpty { entry.topic.excerpt = AITopicTranscript.snippet(msg.body, limit: 220) }
                 }
+                if entry.topic.title.isEmpty, let first = messages.first {
+                    entry.topic.title = AITopicTranscript.snippet(first.body, limit: 120)
+                }
                 try index.upsert(entry.topic)
                 try index.cursor(cursorPath, identity: entry.stamp, offset: Int64(messages.count), topic: entry.topic.key, kind: "opencode")
             }
             progress()
         }
-    }
-
-    private func openReadOnly(_ url: URL) throws -> AITopicSQL {
-        if let direct = try? AITopicSQL(url, readOnly: true), (try? direct.tables().contains("session")) == true {
-            return direct
-        }
-        let escaped = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
-        return try AITopicSQL(uri: "file:\(escaped)?mode=ro&immutable=1")
     }
 }

@@ -25,7 +25,12 @@ public struct IndexConfig {
     public var includeCoreServicesApps: Bool
     public var includeTrashAndCaches: Bool
     static let dependencyNames = Set("node_modules site-packages .venv venv Pods DerivedData .git .svn .hg bower_components __pycache__ .gradle .cargo .rustup .npm .pnpm-store .yarn .cache .next .nuxt .build .swiftpm .tox .mypy_cache .pytest_cache .terraform".split(separator: " ").map(String.init))
-    private static let dependencyBytes = dependencyNames.map { Array($0.utf8) }
+    private static let dependencyBytesByLength: [Int: [[UInt8]]] = Dictionary(grouping: dependencyNames.map { Array($0.utf8) }, by: \.count)
+    private static func isDependencyComponent(_ component: UnsafeBufferPointer<UInt8>) -> Bool {
+        guard let bucket = dependencyBytesByLength[component.count] else { return false }
+        for candidate in bucket where component.elementsEqual(candidate) { return true }
+        return false
+    }
     private let userLibraryBytes = Array((NSHomeDirectory() + "/Library").utf8)
     private static let systemBytes = Array("/System".utf8)
     private static let applicationsBytes = Array("/System/Applications".utf8)
@@ -85,7 +90,7 @@ public struct IndexConfig {
                 while end < root.count && root[end] != 47 { end += 1 }
                 let component = UnsafeBufferPointer(start: root.baseAddress!.advanced(by: start), count: end - start)
                 if excludedNameBytes.contains(where: { component.elementsEqual($0) })
-                    || Self.dependencyBytes.contains(where: { component.elementsEqual($0) })
+                    || Self.isDependencyComponent(component)
                     || Classifier.isPackageExtension(component) {
                     return true
                 }
@@ -130,8 +135,12 @@ public struct IndexConfig {
         (!indexSystemDirs && (path.elementsEqual(Self.systemBytes) || (includeCoreServicesApps && Self.coreServicesAncestors.contains(where: { path.elementsEqual($0) }))))
             || (!indexUserLibrary && excludesUserLibrary && path.elementsEqual(userLibraryBytes))
     }
+    public func checkExcluded(path: UnsafeBufferPointer<UInt8>, isDirectory: Bool = true) -> (excluded: Bool, reason: CoverageReason?) {
+        if let reason = exclusionReason(path: path, isDirectory: isDirectory) { return (true, reason) }
+        return (isBuiltInExcluded(path: path, isDirectory: isDirectory), nil)
+    }
     public func isExcluded(path: UnsafeBufferPointer<UInt8>, isDirectory: Bool = true) -> Bool {
-        exclusionReason(path: path, isDirectory: isDirectory) != nil || isBuiltInExcluded(path: path, isDirectory: isDirectory)
+        checkExcluded(path: path, isDirectory: isDirectory).excluded
     }
     public func exclusionReason(path: UnsafeBufferPointer<UInt8>, isDirectory: Bool = true) -> CoverageReason? {
         for bytes in userExcludedPathsBytes where starts(path, with: bytes) { return .userExcluded }
@@ -161,7 +170,7 @@ public struct IndexConfig {
             var end = start
             while end < path.count && path[end] != 47 { end += 1 }
             let component = UnsafeBufferPointer(start: path.baseAddress!.advanced(by: start), count: end - start)
-            if (end < path.count || isDirectory) && !indexDependencyDirs && Self.dependencyBytes.contains(where: { component.elementsEqual($0) }) { return .dependency }
+            if (end < path.count || isDirectory) && !indexDependencyDirs && Self.isDependencyComponent(component) { return .dependency }
             if !indexPackageContents && end < path.count && Classifier.isPackageExtension(component) { return .packages }
             start = end
         }

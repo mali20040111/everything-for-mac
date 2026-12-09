@@ -242,17 +242,35 @@ public final class AITopicIndexer {
         yieldWork()
         if cancellation() { throw CancellationError() }
     }
-    public func refresh(providers: Set<AITopicProvider> = Set(AITopicProvider.allCases), isCancelled: @escaping () -> Bool = { false }, yieldHistoricalWork: @escaping () -> Void = { }, reportExternalCPU: @escaping (Double) -> Void = { _ in }, progress: () -> Void = {}, metadataAlreadyRefreshed: Bool = false) throws {
+    static func isExternalProvider(_ provider: AITopicProvider) -> Bool {
+        provider != .claude && provider != .codex
+    }
+    func stageExternalProvider(_ provider: AITopicProvider) {
+        guard Self.isExternalProvider(provider) else { return }
+        stagedProviders.insert(provider)
+        completeProviders.insert(provider)
+        metadataFailures.removeValue(forKey: provider)
+    }
+    public func refresh(providers: Set<AITopicProvider> = Set(AITopicProvider.allCases), isCancelled: @escaping () -> Bool = { false }, yieldHistoricalWork: @escaping () -> Void = { }, progress: () -> Void = {}, metadataAlreadyRefreshed: Bool = false) throws {
         cancellation = isCancelled
         defer { cancellation = { false }; yieldWork = { } }
         yieldWork = yieldHistoricalWork
-        if !metadataAlreadyRefreshed { try refreshMetadata(providers: providers, isCancelled: isCancelled, progress: progress) }
+        if !metadataAlreadyRefreshed {
+            // External importers perform metadata + history in a single pass inside refreshHistory;
+            // only stage them here so they are not executed twice back-to-back.
+            let nativeProviders = providers.filter { !Self.isExternalProvider($0) }
+            if !nativeProviders.isEmpty {
+                try refreshMetadata(providers: nativeProviders, isCancelled: isCancelled, progress: progress)
+            }
+            for provider in providers where Self.isExternalProvider(provider) {
+                stageExternalProvider(provider)
+            }
+        }
         var firstFailure: Error?
         for provider in AITopicProvider.allCases where providers.contains(provider) {
             do {
                 while !(try refreshHistory(provider: provider, isCancelled: isCancelled, shouldYield: { false },
-                                           yieldHistoricalWork: yieldHistoricalWork, reportExternalCPU: reportExternalCPU,
-                                           progress: progress)) { }
+                                           yieldHistoricalWork: yieldHistoricalWork, progress: progress)) { }
             } catch is CancellationError { throw CancellationError() }
             catch { if firstFailure == nil { firstFailure = error } }
         }
@@ -319,7 +337,7 @@ public final class AITopicIndexer {
     }
 
     @discardableResult
-    public func refreshHistory(provider: AITopicProvider, isCancelled: @escaping () -> Bool = { false }, shouldYield: () -> Bool = { false }, yieldHistoricalWork: @escaping () -> Void = { }, reportExternalCPU: @escaping (Double) -> Void = { _ in }, progress: () -> Void = {}) throws -> Bool {
+    public func refreshHistory(provider: AITopicProvider, isCancelled: @escaping () -> Bool = { false }, shouldYield: () -> Bool = { false }, yieldHistoricalWork: @escaping () -> Void = { }, progress: () -> Void = {}) throws -> Bool {
         guard stagedProviders.contains(provider) else { return true }
         cancellation = isCancelled
         yieldWork = yieldHistoricalWork

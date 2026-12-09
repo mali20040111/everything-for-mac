@@ -48,16 +48,33 @@ static uint32_t lower_scalar(uint32_t c) {
 int sift_contains_unicode_folded(const uint8_t *text, size_t length, const uint8_t *needle, size_t needle_length) {
     if (!needle_length) return 0;
     pthread_once(&unicode_once, init_unicode_locale);
+    uint32_t nbuf[64];
+    size_t ncount = 0, noff = 0;
+    while (noff < needle_length && ncount < 64) {
+        nbuf[ncount++] = lower_scalar(scalar(needle, needle_length, &noff));
+    }
+    int all_buffered = (noff == needle_length);
+    uint32_t n0 = nbuf[0];
     for (size_t start = 0; start < length;) {
         size_t next = start;
         uint32_t first = lower_scalar(scalar(text, length, &next));
-        size_t n = 0;
-        if (first == lower_scalar(scalar(needle, needle_length, &n))) {
-            if (n == needle_length) return 1;
-            size_t t = next;
-            while (n < needle_length && t < length) {
-                if (lower_scalar(scalar(text, length, &t)) != lower_scalar(scalar(needle, needle_length, &n))) break;
-                if (n == needle_length) return 1;
+        if (first == n0) {
+            if (all_buffered) {
+                if (ncount == 1) return 1;
+                size_t t = next, k = 1;
+                while (k < ncount && t < length) {
+                    if (lower_scalar(scalar(text, length, &t)) != nbuf[k]) break;
+                    k++;
+                }
+                if (k == ncount) return 1;
+            } else {
+                size_t n = 0;
+                (void)scalar(needle, needle_length, &n);
+                size_t t = next;
+                while (n < needle_length && t < length) {
+                    if (lower_scalar(scalar(text, length, &t)) != lower_scalar(scalar(needle, needle_length, &n))) break;
+                    if (n == needle_length) return 1;
+                }
             }
         }
         start = next;

@@ -77,14 +77,17 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
 
     var responseData = Data()
     var buf = [UInt8](repeating: 0, count: 8192)
-    while true {
+    let maxResponseBytes = 16 * 1024 * 1024
+    while responseData.count < maxResponseBytes {
         let n = Darwin.read(fd, &buf, buf.count)
         if n < 0 && errno == EINTR { continue }
         if n <= 0 { break }
+        if let nl = buf[0..<n].firstIndex(of: 10) {
+            responseData.append(buf, count: nl)
+            break
+        }
         responseData.append(buf, count: n)
-        if responseData.contains(10) { break }
     }
-    if let nl = responseData.firstIndex(of: 10) { responseData = responseData[..<nl] }
     guard let parsed = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
         return .failure(NSError(domain: "maceverything-mcp", code: 4, userInfo: [NSLocalizedDescriptionKey: "Invalid response from Everything.app"]))
     }

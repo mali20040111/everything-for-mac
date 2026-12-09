@@ -30,8 +30,13 @@ public enum Classifier {
         for (kind, exts) in extGroups { for ext in exts { table[pack(ext)] = kind } }
         return table
     }()
-    private static let noiseBytes = noiseNames.map { Array($0.utf8) }
-    private static let topNoiseBytes = topNoise.map { Array($0.utf8) }
+    private static let noiseBytesByLength: [Int: [[UInt8]]] = Dictionary(grouping: noiseNames.map { Array($0.utf8) }, by: \.count)
+    private static let topNoiseBytesByLength: [Int: [[UInt8]]] = Dictionary(grouping: topNoise.map { Array($0.utf8) }, by: \.count)
+    private static func matchesLengthBucket(_ name: UnsafeBufferPointer<UInt8>, in table: [Int: [[UInt8]]]) -> Bool {
+        guard let bucket = table[name.count] else { return false }
+        for candidate in bucket where name.elementsEqual(candidate) { return true }
+        return false
+    }
     private static func lowerASCII(_ byte: UInt8) -> UInt8 {
         byte >= 65 && byte <= 90 ? byte + 32 : byte
     }
@@ -58,10 +63,6 @@ public enum Classifier {
         }
         return false
     }
-    private static func isAppExtension(_ name: UnsafeBufferPointer<UInt8>) -> Bool {
-        guard let dot = name.lastIndex(of: 46), name.count - dot - 1 == 3 else { return false }
-        return lowerASCII(name[dot + 1]) == 97 && lowerASCII(name[dot + 2]) == 112 && lowerASCII(name[dot + 3]) == 112
-    }
     static func extString(_ name: UnsafeBufferPointer<UInt8>) -> String {
         guard let dot = name.lastIndex(of: 46), dot + 1 < name.count, name.count - dot - 1 <= 8 else { return "" }
         return String(decoding: name[(dot + 1)...], as: UTF8.self).lowercased()
@@ -76,8 +77,8 @@ public enum Classifier {
     }
     public static func inheritedForChildren(dirFlags: UInt8, dirName: UnsafeBufferPointer<UInt8>, dirDepth: UInt8, parentName: UnsafeBufferPointer<UInt8>, isHome: Bool, isSystemApplications: Bool = false) -> UInt8 {
         var f = dirFlags & (SiftFlag.noise | SiftFlag.inPackage | SiftFlag.userArea)
-        let isNoise = noiseBytes.contains { dirName.elementsEqual($0) }
-        let isTopNoise = dirDepth == 1 && topNoiseBytes.contains { dirName.elementsEqual($0) }
+        let isNoise = matchesLengthBucket(dirName, in: noiseBytesByLength)
+        let isTopNoise = dirDepth == 1 && matchesLengthBucket(dirName, in: topNoiseBytesByLength)
         let isUserLibrary = dirDepth == 3 && dirName.elementsEqual("Library".utf8) && parentName.elementsEqual("Users".utf8)
         if isSystemApplications { f &= ~SiftFlag.noise }
         else if isNoise || dirFlags & SiftFlag.hidden != 0 || isTopNoise || isUserLibrary { f |= SiftFlag.noise }
@@ -86,10 +87,11 @@ public enum Classifier {
         return f
     }
     static func kind(forExtension key: UInt64) -> UInt8 { kindKeys[key] ?? 0 }
+    private static let appExtKey: UInt64 = 0x617070
     public static func kind(name: UnsafeBufferPointer<UInt8>, flags: UInt8) -> UInt8 {
-        let ext = extensionKey(name)
-        if (flags & SiftFlag.package != 0 || flags & SiftFlag.symlink != 0) && isAppExtension(name) { return 2 }
         if flags & SiftFlag.dir != 0 && flags & SiftFlag.package == 0 { return 1 }
+        let ext = extensionKey(name)
+        if ext == appExtKey && (flags & (SiftFlag.package | SiftFlag.symlink) != 0) { return 2 }
         return kindKeys[ext] ?? 0
     }
 }

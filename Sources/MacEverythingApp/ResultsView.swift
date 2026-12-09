@@ -64,18 +64,21 @@ final class ResultCell: NSTableCellView {
             icon.layer?.backgroundColor = (displayingThumbnail ? NSColor.quaternaryLabelColor.withAlphaComponent(0.08) : NSColor.clear).cgColor
         }
     }
+    private static let highlightFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+    private static let homeDirectory = NSHomeDirectory()
     func configure(_ item: ResultItem, query: Query, icons: IconProvider) {
         configuration += 1
         sizeLabel.lineBreakMode = .byTruncatingTail
+        sizeLabel.textColor = .tertiaryLabelColor
         let token = configuration
         displayingThumbnail = false
         updateThumbnailStyle()
         let name = NSMutableAttributedString(string: item.name, attributes: [.font: nameLabel.font!, .foregroundColor: item.source.isOnline ? NSColor.labelColor : NSColor.tertiaryLabelColor])
         for range in item.source.isOnline ? Presentation.highlightRanges(name: item.name, query: query) : [] {
-            name.addAttributes([.foregroundColor: NSColor.controlAccentColor, .font: NSFont.systemFont(ofSize: 13.5, weight: .semibold)], range: range)
+            name.addAttributes([.foregroundColor: NSColor.controlAccentColor, .font: Self.highlightFont], range: range)
         }
         nameLabel.attributedStringValue = name
-        pathLabel.stringValue = Presentation.abbreviate(path: item.parentPath, home: NSHomeDirectory()) + (item.source.isOnline ? "" : " · " + L10n.text("source.offline"))
+        pathLabel.stringValue = Presentation.abbreviate(path: item.parentPath, home: Self.homeDirectory) + (item.source.isOnline ? "" : " · " + L10n.text("source.offline"))
         detailLabel.isHidden = item.detail == nil
         detailLabel.stringValue = ""
         if let detail = item.detail {
@@ -229,7 +232,10 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
     var selectedRow: Int { selection.focusedRow ?? -1 }
     var selectedRows: IndexSet { selection.selectedRows }
     var selectedCount: Int { selection.count }
-    var selectedAnchorRow: Int? { selection.anchorRow }
+    var hasSelectedFile: Bool {
+        guard let result else { return false }
+        return selection.selectedRows.contains { $0 >= 0 && $0 < result.count && result.additional(at: $0) == nil }
+    }
     var selectedID: UInt32? {
         guard let result, selectedRow >= 0 && selectedRow < result.count else { return nil }
         return result.row(selectedRow)?.id
@@ -341,14 +347,15 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
             }
         case .reloadPreservingViewport:
             hideHover(immediately: true); table.reloadData()
+            let resolvedMap = result.resolveRows(selectedIdentities)
             var surviving = IndexSet()
-            for identity in selectedIdentities {
-                if let index = identity.resolve(in: result) { surviving.insert(index) }
-            }
+            for index in resolvedMap.values { surviving.insert(index) }
+            let resolvedFocused = focusedIdentity.flatMap { resolvedMap[$0.cacheKey] ?? $0.resolve(in: result) }
+            let resolvedAnchor = anchorIdentity.flatMap { resolvedMap[$0.cacheKey] ?? $0.resolve(in: result) }
             selection.reconcile(
                 survivingRows: surviving,
-                resolvedFocused: focusedIdentity?.resolve(in: result),
-                resolvedAnchor: anchorIdentity?.resolve(in: result),
+                resolvedFocused: resolvedFocused,
+                resolvedAnchor: resolvedAnchor,
                 fallbackRow: fallbackSelectionRow,
                 count: result.count
             )
@@ -373,7 +380,9 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         guard scroll.contentView.bounds.contains(scroll.contentView.convert(point, from: nil)) else { hideHover(); return }
         let row = table.row(at: table.convert(point, from: nil))
         guard row >= 0, !selection.selectedRows.contains(row) else { hideHover(); return }
-        Theme.Motion.frame(hoverPlate, to: table.rect(ofRow: row).insetBy(dx: 10, dy: 1), using: nil)
+        let rect = table.rect(ofRow: row).insetBy(dx: 10, dy: 1)
+        if hoverRow == row && hoverPlate.frame == rect && hoverPlate.alphaValue >= 1 { return }
+        Theme.Motion.frame(hoverPlate, to: rect, using: nil)
         if hoverRow == nil { Theme.Motion.opacity(hoverPlate, to: 1, using: Theme.Motion.basic(Theme.Motion.hover)) }
         hoverRow = row
     }
@@ -449,7 +458,8 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         syncTableSelection()
         if reveal, let focused = selection.focusedRow { table.scrollRowToVisible(focused) }
         if !refreshing {
-            rememberSelection(); updateSelection(animated: animated); recomputeHover()
+            rememberSelection(); updateSelection(animated: animated)
+            if animated { hideHover(immediately: true) } else { recomputeHover() }
             if selection != previous { onSelection?() }
         }
     }
@@ -507,7 +517,8 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
                 extraSelectionPlates[row] = plate
             }
             plate.isHidden = false
-            Theme.Motion.frame(plate, to: table.rect(ofRow: row).insetBy(dx: 10, dy: 1), using: nil)
+            let rect = table.rect(ofRow: row).insetBy(dx: 10, dy: 1)
+            if plate.frame != rect { Theme.Motion.frame(plate, to: rect, using: nil) }
         }
     }
     private func updateSelection(animated: Bool) {
@@ -578,9 +589,16 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
             selectedIdentities.removeAll(); focusedIdentity = nil; anchorIdentity = nil
             return
         }
-        selectedIdentities = selection.selectedRows.compactMap { identity(at: $0) }
-        focusedIdentity = selection.focusedRow.flatMap { identity(at: $0) }
-        anchorIdentity = selection.anchorRow.flatMap { identity(at: $0) }
+        var byRow: [Int: ResultRowIdentity] = [:]
+        byRow.reserveCapacity(selection.selectedRows.count)
+        var list: [ResultRowIdentity] = []
+        list.reserveCapacity(selection.selectedRows.count)
+        for row in selection.selectedRows {
+            if let id = identity(at: row) { byRow[row] = id; list.append(id) }
+        }
+        selectedIdentities = list
+        focusedIdentity = selection.focusedRow.flatMap { byRow[$0] ?? identity(at: $0) }
+        anchorIdentity = selection.anchorRow.flatMap { byRow[$0] ?? identity(at: $0) }
         fallbackSelectionRow = selection.selectedRows.first ?? selection.focusedRow ?? 0
     }
     func tableViewSelectionDidChange(_ notification: Notification) {

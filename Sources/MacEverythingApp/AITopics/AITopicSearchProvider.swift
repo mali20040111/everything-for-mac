@@ -84,17 +84,21 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
     }
     func visibilityChanged(_ visible: Bool) { manager.visibilityChanged(visible) }
     func backgroundIndexingChanged(_ busy: Bool) { manager.backgroundIndexingChanged(busy) }
+    private static func formatFolderPreviewLines(_ topics: [AITopic]) -> [String] {
+        let now = Date(), cal = Calendar.current, isChinese = L10n.chinese
+        return topics.map { topic in
+            let title = topic.title.isEmpty ? L10n.text("topicsUntitled", chinese: isChinese) : topic.title
+            let date = Presentation.dateText(Date(timeIntervalSince1970: topic.modified), now: now, calendar: cal, chinese: isChinese)
+            let snippet = topic.excerpt.isEmpty ? "" : "\n  " + topic.excerpt
+            return "• \(title)  (\(date))\(snippet)"
+        }
+    }
     func loadPreview(for itemID: String, completion: @escaping (String, [String]) -> Void) {
         if itemID.hasPrefix("folder:"), let provider = AITopicProvider(rawValue: String(itemID.dropFirst("folder:".count))) {
             manager.search("", provider: provider, limit: 12) { result in
                 switch result {
                 case .success(let found):
-                    let lines = found.topics.map { topic -> String in
-                        let title = topic.title.isEmpty ? L10n.text("topicsUntitled") : topic.title
-                        let date = Presentation.dateText(Date(timeIntervalSince1970: topic.modified), now: Date(), calendar: .current, chinese: L10n.chinese)
-                        let snippet = topic.excerpt.isEmpty ? "" : "\n  " + topic.excerpt
-                        return "• \(title)  (\(date))\(snippet)"
-                    }
+                    let lines = Self.formatFolderPreviewLines(found.topics)
                     completion(provider.name, lines.isEmpty ? [L10n.text("topicsFolderEmpty")] : lines)
                 case .failure:
                     completion(provider.name, [])
@@ -110,18 +114,10 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                 let subtitle = projectKey.isEmpty
                     ? provider.name
                     : Presentation.abbreviate(path: projectKey, home: NSHomeDirectory())
-                manager.search("", provider: provider, limit: 200) { result in
+                manager.search("", provider: provider, project: projectKey, limit: 12) { result in
                     switch result {
                     case .success(let found):
-                        let matched = found.topics
-                            .filter { $0.project.trimmingCharacters(in: .whitespacesAndNewlines) == projectKey }
-                            .prefix(12)
-                        let lines = matched.map { topic -> String in
-                            let title = topic.title.isEmpty ? L10n.text("topicsUntitled") : topic.title
-                            let date = Presentation.dateText(Date(timeIntervalSince1970: topic.modified), now: Date(), calendar: .current, chinese: L10n.chinese)
-                            let snippet = topic.excerpt.isEmpty ? "" : "\n  " + topic.excerpt
-                            return "• \(title)  (\(date))\(snippet)"
-                        }
+                        let lines = Self.formatFolderPreviewLines(found.topics)
                         completion(subtitle, lines.isEmpty ? [L10n.text("topicsFolderEmpty")] : lines)
                     case .failure:
                         completion(subtitle, [])
@@ -245,18 +241,10 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
             }
         }
         return { [manager] in
-            let found = try manager.readSearch(plan.text, provider: scopedProvider, isCancelled: isCancelled)
-            if isCancelled() { return [] }
-            // Level 1: inside a platform with an empty query and no project selected, group by project folder when named projects exist.
+            // Level 1: inside a platform with an empty query and no project selected, group by project folder in SQL when named projects exist.
             if isAdditionalTabOnly, let provider = scopedProvider, scopedProject == nil, plan.text.isEmpty, plan.modifiedRanges.isEmpty {
-                var grouped: [String: (count: Int, latestModified: Double)] = [:]
-                for topic in found.topics {
-                    let key = topic.project.trimmingCharacters(in: .whitespacesAndNewlines)
-                    var entry = grouped[key] ?? (count: 0, latestModified: 0)
-                    entry.count += 1
-                    if topic.modified > entry.latestModified { entry.latestModified = topic.modified }
-                    grouped[key] = entry
-                }
+                let grouped = try manager.readProjectSummaries(provider: provider, isCancelled: isCancelled)
+                if isCancelled() { return [] }
                 let hasNamedProjects = grouped.keys.contains { !$0.isEmpty }
                 if hasNamedProjects {
                     let keys = grouped.keys.sorted { lhs, rhs in
@@ -296,14 +284,15 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                     }
                 }
             }
-            var topics = plan.modifiedRanges.isEmpty ? found.topics : found.topics.filter { topic in
+            let found = try manager.readSearch(plan.text, provider: scopedProvider, project: scopedProject, isCancelled: isCancelled)
+            if isCancelled() { return [] }
+            let topics = plan.modifiedRanges.isEmpty ? found.topics : found.topics.filter { topic in
                 plan.modifiedRanges.allSatisfy { range in
                     topic.modified >= Double(range.lowerBound) && topic.modified <= Double(range.upperBound)
                 }
             }
-            if let scopedProject {
-                topics = topics.filter { $0.project.trimmingCharacters(in: .whitespacesAndNewlines) == scopedProject }
-            }
+            let now = Date().timeIntervalSince1970
+            let termBytes = plan.terms.reduce(0) { $0 + $1.utf8.count }
             return topics.map { topic in
                 let topicKey = topic.key
                 let actions = { () -> [AdditionalSearchAction] in
@@ -327,25 +316,25 @@ final class AITopicSearchProvider: AdditionalSearchProvider {
                 let project = topic.project.isEmpty ? "" : " · " + URL(fileURLWithPath: topic.project).lastPathComponent
                 return AdditionalSearchItem(id: topicKey, title: topic.title.isEmpty ? L10n.text("topicsUntitled", chinese: chinese) : topic.title,
                     detail: topic.excerpt, location: topic.provider.name + project, modified: Date(timeIntervalSince1970: topic.modified),
-                    icon: images[topic.provider]!, relevance: Self.relevance(topic, terms: plan.terms), availabilityScope: topic.provider.rawValue, actions: actions)
+                    icon: images[topic.provider]!, relevance: Self.relevance(topic, terms: plan.terms, termBytes: termBytes, now: now), availabilityScope: topic.provider.rawValue, actions: actions)
             }
         }
     }
-    private static func relevance(_ topic: AITopic, terms: [String]) -> Int32 {
-        let title = AITopicIndex.fold(topic.title)
+    private static func relevance(_ topic: AITopic, terms: [String], termBytes: Int, now: Double) -> Int32 {
         guard !terms.isEmpty else { return 0 }
-        let scores = terms.map { term -> Int in
-            if title == term { return 1000 }
-            if title.hasPrefix(term) { return 800 }
-            if title.range(of: term) != nil { return 600 }
-            return 250
+        let title = AITopicIndex.fold(topic.title)
+        var scoreSum = 0
+        for term in terms {
+            if title == term { scoreSum += 1000 }
+            else if title.hasPrefix(term) { scoreSum += 800 }
+            else if title.range(of: term) != nil { scoreSum += 600 }
+            else { scoreSum += 250 }
         }
-        let length = max(0, title.utf8.count - terms.reduce(0) { $0 + $1.utf8.count })
-        let age = Date().timeIntervalSince1970 - topic.modified
+        let length = max(0, title.utf8.count - termBytes)
+        let age = now - topic.modified
         let recent = age <= 86400 ? 60 : age <= 604800 ? 45 : age <= 2592000 ? 30 : age <= 31536000 ? 10 : 0
-        let average: Int = scores.reduce(0, +) / scores.count
-        let lengthPenalty: Int = 2 * min(length, 64)
-        let rank: Int = average - lengthPenalty + 60 + recent
-        return Int32(rank)
+        let average = scoreSum / terms.count
+        let lengthPenalty = 2 * min(length, 64)
+        return Int32(average - lengthPenalty + 60 + recent)
     }
 }

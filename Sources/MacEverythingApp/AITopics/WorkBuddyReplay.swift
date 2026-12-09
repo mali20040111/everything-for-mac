@@ -76,7 +76,7 @@ enum WorkBuddyReplay {
             return ""
         }
 
-        let body = visibleContentText(object["contentText"] ?? object["content"])
+        let body = AITopicTranscript.text(object["contentText"] ?? object["content"])
         let visibleBody = role == "user" ? stripSystemTags(body) : body
         let trimmed = visibleBody.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -209,22 +209,32 @@ enum WorkBuddyReplay {
         return false
     }
 
+    private static let teammateRegex = try! NSRegularExpression(pattern: #"^\s*<teammate-message\b[^>]*>[\s\S]*</teammate-message>\s*$"#, options: [.caseInsensitive])
+    private static let systemReminderRegex = try! NSRegularExpression(pattern: #"<system-reminder[^>]*>[\s\S]*?</system-reminder>\s*"#)
+    private static let imagePathRegex = try! NSRegularExpression(pattern: #"<image_local_path>[\s\S]*?</image_local_path>\s*"#)
+    private static let userQueryRegex = try! NSRegularExpression(pattern: #"<user_query>([\s\S]*?)</user_query>"#)
+    private static let compactSummaryReminderRegex = try! NSRegularExpression(pattern: #"^<system-reminder\b[^>]*data-role=[\"']compact-summary[\"']"#, options: [.caseInsensitive])
+    private static let legacyCompactPromptRegexes: [NSRegularExpression] = [
+        #"^\s*<compact-request\b"#,
+        #"^\s*Your task is to write a detailed and structured summary[\s\S]*<conversation_history_summary\b"#,
+        #"^(?:\s|\*)*Your ONLY output should be the\s+<conversation_history_summary>[\s\S]*<conversation_history_summary\b"#,
+        #"^(?:\s|\*)*Your task is to create a detailed summary of the conversation so far[\s\S]*<conversation_history_summary\b"#,
+        #"^\s*Please continue with the conversation based on the summarized context above\b"#,
+        #"^\s*Please\s+summarize\s+the\s+conversation\s+above[\s\S]*<(?:conversation_history_summary|cb_summary)\b"#
+    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+    private static let historySummaryRegex = try! NSRegularExpression(pattern: #"^\s*<conversation_history_summary\b"#, options: [.caseInsensitive])
+    private static let cbSummaryStartRegex = try! NSRegularExpression(pattern: #"^\s*<cb_summary\b"#, options: [.caseInsensitive])
+    private static let cbSummaryEndRegex = try! NSRegularExpression(pattern: #"</cb_summary>\s*$"#, options: [.caseInsensitive])
+    private static let cbSummaryOpenTagRegex = try! NSRegularExpression(pattern: #"^\s*<cb_summary\b[^>]*>"#)
+    private static let prevToolOrMsgRegex = try! NSRegularExpression(pattern: #"<previous_(?:tool_call|user_message|assistant_message)\b"#, options: [.caseInsensitive])
+
     private static func isSystemTeammate(_ object: [String: Any], providerData: [String: Any]) -> Bool {
         if let teammate = providerData["teammateMessage"] as? [String: Any], teammate["from"] is String {
             return true
         }
         let body = rawText(object["contentText"] ?? object["content"])
-        return matches(#"^\s*<teammate-message\b[^>]*>[\s\S]*</teammate-message>\s*$"#, in: body, caseInsensitive: true)
-    }
-
-    private static func visibleContentText(_ value: Any?) -> String {
-        if let text = value as? String { return text }
-        guard let blocks = value as? [[String: Any]] else { return "" }
-        return blocks.compactMap { block -> String? in
-            guard let type = block["type"] as? String,
-                  ["text", "input_text", "output_text"].contains(type) else { return nil }
-            return block["text"] as? String
-        }.joined(separator: "\n")
+        guard body.contains("<") else { return false }
+        return matches(teammateRegex, in: body)
     }
 
     private static func rawText(_ value: Any?) -> String {
@@ -235,38 +245,28 @@ enum WorkBuddyReplay {
     }
 
     private static func stripSystemTags(_ text: String) -> String {
-        let withoutReminders = replace(#"<system-reminder[^>]*>[\s\S]*?</system-reminder>\s*"#, in: text, with: "")
-        let withoutImages = replace(#"<image_local_path>[\s\S]*?</image_local_path>\s*"#, in: withoutReminders, with: "")
-        return replace(#"<user_query>([\s\S]*?)</user_query>"#, in: withoutImages, with: "$1")
+        guard text.contains("<") else { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let withoutReminders = replace(systemReminderRegex, in: text, with: "")
+        let withoutImages = replace(imagePathRegex, in: withoutReminders, with: "")
+        return replace(userQueryRegex, in: withoutImages, with: "$1")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func isLegacyCompactPrompt(_ text: String) -> Bool {
-        let patterns = [
-            #"^\s*<compact-request\b"#,
-            #"^\s*Your task is to write a detailed and structured summary[\s\S]*<conversation_history_summary\b"#,
-            #"^(?:\s|\*)*Your ONLY output should be the\s+<conversation_history_summary>[\s\S]*<conversation_history_summary\b"#,
-            #"^(?:\s|\*)*Your task is to create a detailed summary of the conversation so far[\s\S]*<conversation_history_summary\b"#,
-            #"^\s*Please continue with the conversation based on the summarized context above\b"#,
-            #"^\s*Please\s+summarize\s+the\s+conversation\s+above[\s\S]*<(?:conversation_history_summary|cb_summary)\b"#
-        ]
-        return patterns.contains { matches($0, in: text, caseInsensitive: true) }
+        legacyCompactPromptRegexes.contains { matches($0, in: text) }
     }
 
     private static func isLegacyCompactSummary(_ text: String) -> Bool {
-        if matches(#"^\s*<conversation_history_summary\b"#, in: text, caseInsensitive: true) {
-            return true
-        }
-        guard matches(#"^\s*<cb_summary\b"#, in: text, caseInsensitive: true),
-              matches(#"</cb_summary>\s*$"#, in: text, caseInsensitive: true) else { return false }
-        let body = replace(#"^\s*<cb_summary\b[^>]*>"#, in: text, with: "")
-        return matches(#"^\s*<previous_tool_call\b"#, in: body, caseInsensitive: true)
-            || matches(#"<previous_(?:tool_call|user_message)\b"#, in: body, caseInsensitive: true)
-            || matches(#"<previous_assistant_message\b"#, in: body, caseInsensitive: true)
+        guard text.contains("<") else { return false }
+        if matches(historySummaryRegex, in: text) { return true }
+        guard matches(cbSummaryStartRegex, in: text), matches(cbSummaryEndRegex, in: text) else { return false }
+        let body = replace(cbSummaryOpenTagRegex, in: text, with: "")
+        return matches(prevToolOrMsgRegex, in: body)
     }
 
     private static func isCompactSummaryReminder(_ text: String) -> Bool {
-        matches(#"^<system-reminder\b[^>]*data-role=[\"']compact-summary[\"']"#, in: text, caseInsensitive: true)
+        guard text.hasPrefix("<") else { return false }
+        return matches(compactSummaryReminderRegex, in: text)
     }
 
     private static func readString(_ value: Any?) -> String? {
@@ -275,12 +275,11 @@ enum WorkBuddyReplay {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private static func matches(_ pattern: String, in text: String, caseInsensitive: Bool = false) -> Bool {
-        let options: String.CompareOptions = caseInsensitive ? [.regularExpression, .caseInsensitive] : [.regularExpression]
-        return text.range(of: pattern, options: options) != nil
+    private static func matches(_ regex: NSRegularExpression, in text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
     }
 
-    private static func replace(_ pattern: String, in text: String, with replacement: String) -> String {
-        text.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+    private static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: template)
     }
 }

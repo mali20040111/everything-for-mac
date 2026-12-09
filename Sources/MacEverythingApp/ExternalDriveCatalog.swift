@@ -318,7 +318,11 @@ final class ExternalDriveCatalog: ObservableObject, ExternalDriveCatalogReading 
         }
     }
     private func prepareApproval(_ affectedSessions: () -> [String: Session]) {
-        let affected = withSessions(affectedSessions)
+        let affected = withSessions {
+            let result = affectedSessions()
+            if !result.isEmpty { cachedSearchSources = nil }
+            return result
+        }
         guard !affected.isEmpty else { return }
         for session in affected.values { session.index.stop() }
         // State callbacks can run while stop is saving. Publish disconnection only after every catalog is complete.
@@ -328,17 +332,25 @@ final class ExternalDriveCatalog: ObservableObject, ExternalDriveCatalogReading 
             self.publish()
         }
     }
+    private var cachedSearchSources: [SearchSource]?
     func searchSources() -> [SearchSource] {
         guard usable else { return [] }
-        return preferences.drives.filter(\.enabled).compactMap { record in
+        if let cached = withSessions({ cachedSearchSources }) { return cached }
+        let built: [SearchSource] = preferences.drives.filter(\.enabled).compactMap { record in
             let session = withSessions { sessions[record.id] }
             guard session?.online == true, let store = session?.index.store, store.rootPath == record.path else { return nil }
-            let config = config(path: store.rootPath)
+            let rootPath = store.rootPath
             return SearchSource(id: record.id, displayName: record.name, isOnline: true, store: store,
-                                explainPath: { Coverage.explain(path: $0, config: config, store: store) })
+                                explainPath: { [weak self] path in
+                                    let cfg = self?.config(path: rootPath) ?? IndexConfig(rootPath: rootPath)
+                                    return Coverage.explain(path: path, config: cfg, store: store)
+                                })
         }
+        withSessions { cachedSearchSources = built }
+        return built
     }
     private func notifySources() {
+        withSessions { cachedSearchSources = nil }
         let signature = searchSources().map { source in
             SourceSignature(id: source.id, name: source.displayName, online: source.isOnline,
                             store: ObjectIdentifier(source.store), version: source.store.read { source.store.version })

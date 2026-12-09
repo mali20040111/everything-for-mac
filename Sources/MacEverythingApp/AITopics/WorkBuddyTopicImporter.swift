@@ -143,17 +143,21 @@ final class WorkBuddyTopicImporter {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         let inode = (attributes[.systemFileNumber] as? NSNumber)?.stringValue ?? "0"
         let stamp = String((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+        let previous = try index.cursor(url.path)
         var offset = 0
-        if let cursor = try index.cursor(url.path) {
+        var matchedEmpty = false
+        if let cursor = previous {
             let fields = cursor.identity.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             if fields.count == 7, fields[0] == "workbuddy3", fields[1] == inode,
                let head = Int(fields[2]), let tail = Int(fields[4]), let end = Int(exactly: cursor.offset),
                head >= 0, tail >= 0, end >= tail, data.count >= end, data.count >= head,
                Self.hash(data.prefix(head)) == fields[3], Self.hash(data[(end - tail)..<end]) == fields[5],
-               data.count > end || fields[6] == stamp { offset = end }
+               data.count > end || fields[6] == stamp {
+                offset = end
+                if end == 0 && data.isEmpty { matchedEmpty = true }
+            }
         }
-        guard offset != data.count || offset == 0 else { return }
-        let previous = try index.cursor(url.path)
+        guard !matchedEmpty && (offset != data.count || offset == 0) else { return }
         func records(from start: Int) throws -> (objects: [[String: Any]], end: Int) {
             var objects: [[String: Any]] = [], position = start
             while position < data.count, let end = data[position...].firstIndex(of: 10) {

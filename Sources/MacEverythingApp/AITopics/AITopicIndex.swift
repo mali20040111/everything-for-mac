@@ -34,6 +34,7 @@ private struct TopicSearchCacheKey: Hashable {
     let terms: [String]
     let provider: String?
     let providers: [String]?
+    let project: String?
     let limit: Int
     let includeArchived: Bool
     let pinyin: Bool
@@ -49,8 +50,6 @@ private struct CachedTopicSearch {
 
 private final class CachedTopicDocument {
     let key: Int64, revision: Int64, text: Data, boundaries: Data
-    weak var previous: CachedTopicDocument?
-    var next: CachedTopicDocument?
     var cost: Int { text.count + boundaries.count + 128 }
     init(key: Int64, revision: Int64, text: Data, boundaries: Data) {
         self.key = key; self.revision = revision; self.text = text; self.boundaries = boundaries
@@ -82,7 +81,6 @@ public final class AITopicIndex {
     private var statements: [String: AITopicStatement] = [:]
     private let buffer = TopicBuffer()
     private var documents: [Int64: CachedTopicDocument] = [:]
-    private var cacheHead: CachedTopicDocument?, cacheTail: CachedTopicDocument?
     private var cacheBytes = 0
     private var cacheEpoch: (version: Int64, changes: Int64)?
     private let cacheBudget: Int
@@ -109,6 +107,7 @@ public final class AITopicIndex {
                 project TEXT NOT NULL, modified REAL NOT NULL, desktop TEXT NOT NULL,
                 transcript TEXT NOT NULL, archived INTEGER NOT NULL, excerpt TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS topics_recent ON topics(modified DESC,id);
+            CREATE INDEX IF NOT EXISTS topics_provider_recent ON topics(provider,archived,modified DESC,id);
             CREATE TABLE IF NOT EXISTS messages(
                 rowid INTEGER PRIMARY KEY, topic INTEGER NOT NULL REFERENCES topics(pk) ON DELETE CASCADE,
                 key TEXT NOT NULL, body BLOB NOT NULL, bytes INTEGER NOT NULL, UNIQUE(topic,key));
@@ -122,6 +121,7 @@ public final class AITopicIndex {
             CREATE TABLE IF NOT EXISTS topic_cursors(
                 path TEXT PRIMARY KEY, identity TEXT NOT NULL, offset INTEGER NOT NULL,
                 topic INTEGER NOT NULL REFERENCES topics(pk) ON DELETE CASCADE, kind TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS topic_cursors_topic ON topic_cursors(topic);
             CREATE TABLE IF NOT EXISTS codex_state_sessions(source TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(source,session)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS topic_scopes(provider TEXT PRIMARY KEY, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS topic_chunks(
@@ -266,7 +266,7 @@ public final class AITopicIndex {
             if transactionMutated { mutationVersion &+= 1; transactionMutated = false }
         } catch {
             statements.values.forEach { sqlite3_reset($0.handle) }; try? sql.run("ROLLBACK"); inTransaction = false; transactionMutated = false; dirty.removeAll(); dirtyRows.removeAll(); topicKeys.removeAll()
-            documents.removeAll(); cacheHead = nil; cacheTail = nil; cacheBytes = 0; cacheEpoch = nil
+            documents.removeAll(); cacheBytes = 0; cacheEpoch = nil
             cachedSearches.removeAll(); searchCacheBytes = 0
             throw error
         }
@@ -335,8 +335,10 @@ public final class AITopicIndex {
                    OR transcript!=excluded.transcript OR archived!=excluded.archived OR excerpt!=excluded.excerpt
                 """)
             s.bind([topic.key, topic.id, topic.provider.rawValue, topic.title, topic.project, String(topic.modified), topic.desktopID, topic.transcript, topic.archived ? "1" : "0", topic.excerpt]); _ = try s.next()
-            if sqlite3_changes(sql.db) > 0 { transactionMutated = true }
-            try message(topic.key, key: "meta", body: topic.title + "\n" + topic.project)
+            if sqlite3_changes(sql.db) > 0 {
+                transactionMutated = true
+                try message(topic.key, key: "meta", body: topic.title + "\n" + topic.project)
+            }
         }
     }
     func message(_ topic: String, key messageKey: String, body: String) throws {
@@ -367,22 +369,6 @@ public final class AITopicIndex {
         let s = try statement("SELECT session,provider,title,project,modified,desktop,transcript,archived,excerpt FROM topics WHERE id=?"); s.bind([key])
         defer { sqlite3_reset(s.handle) }
         return try s.next() ? Self.topic(s) : nil
-    }
-    func synchronizeArchives(_ archived: Set<String>, provider: AITopicProvider) throws {
-        try transaction {
-            let rows = try statement("SELECT id,session,archived FROM topics WHERE provider=?")
-            rows.bind([provider.rawValue])
-            var changes: [(String, Bool)] = []
-            while try rows.next() {
-                let value = archived.contains(rows.text(1))
-                if value != (rows.int(2) != 0) { changes.append((rows.text(0), value)) }
-            }
-            for (id, value) in changes {
-                let update = try statement("UPDATE topics SET archived=? WHERE id=?")
-                update.bind([value ? "1" : "0", id]); _ = try update.next()
-            }
-            if !changes.isEmpty { transactionMutated = true }
-        }
     }
     // Keep only IDs so an orphaned log cannot re-create a deleted or internal state-backed thread.
     func rememberCodexSessions(_ ids: [String], source: String) throws {
@@ -426,7 +412,7 @@ public final class AITopicIndex {
             let pk = lookup.int(0)
             let remove = try statement("DELETE FROM topics WHERE id=?"); remove.bind([id]); _ = try remove.next()
             if sqlite3_changes(sql.db) > 0 { transactionMutated = true }
-            dirty.remove(pk); topicKeys.removeValue(forKey: id)
+            dirty.remove(pk); dirtyRows.removeValue(forKey: pk); topicKeys.removeValue(forKey: id)
         }
     }
     private static func topic(_ s: AITopicStatement) -> AITopic {
@@ -479,34 +465,38 @@ public final class AITopicIndex {
             let remove = try statement("DELETE FROM topics WHERE provider=? AND id NOT IN (SELECT id FROM seen_topics)"); remove.bind([provider.rawValue]); _ = try remove.next()
             if sqlite3_changes(sql.db) > 0 { topicKeys.removeAll(); transactionMutated = true }
             dirty = Set(try dirty.filter { pk in
-                let s = try statement("SELECT 1 FROM topics WHERE pk=?"); s.bind([String(pk)]); return try s.next()
+                let s = try statement("SELECT 1 FROM topics WHERE pk=?"); sqlite3_bind_int64(s.handle, 1, pk); return try s.next()
             })
+            dirtyRows = dirtyRows.filter { dirty.contains($0.key) }
         }
-    }
-    private func unlink(_ entry: CachedTopicDocument) {
-        if let previous = entry.previous { previous.next = entry.next } else { cacheHead = entry.next }
-        if let next = entry.next { next.previous = entry.previous } else { cacheTail = entry.previous }
-        entry.previous = nil; entry.next = nil
-    }
-    private func touch(_ entry: CachedTopicDocument) {
-        if cacheTail === entry { return }
-        unlink(entry); entry.previous = cacheTail; cacheTail?.next = entry
-        cacheTail = entry; if cacheHead == nil { cacheHead = entry }
     }
     private func pruneDocuments() throws {
         guard !documents.isEmpty else { return }
-        let query = incremental ? "SELECT topic,base_revision FROM topic_docs UNION ALL SELECT -id,0 FROM topic_chunks" : "SELECT topic,revision FROM topic_docs"
-        let rows = try statement(query)
-        var live: [Int64: Int64] = [:]
-        while try rows.next() { live[rows.int(0)] = rows.int(1) }
-        for entry in Array(documents.values) where live[entry.key] != entry.revision {
-            unlink(entry); documents.removeValue(forKey: entry.key); cacheBytes -= entry.cost
+        let docQuery = incremental ? "SELECT base_revision FROM topic_docs WHERE topic=?" : "SELECT revision FROM topic_docs WHERE topic=?"
+        let chunkQuery = "SELECT 1 FROM topic_chunks WHERE id=?"
+        for entry in Array(documents.values) {
+            let valid: Bool
+            if entry.key < 0 {
+                if !incremental { valid = false }
+                else {
+                    let s = try statement(chunkQuery); sqlite3_bind_int64(s.handle, 1, -entry.key)
+                    valid = try s.next() && entry.revision == 0
+                    sqlite3_reset(s.handle)
+                }
+            } else {
+                let s = try statement(docQuery); sqlite3_bind_int64(s.handle, 1, entry.key)
+                valid = try s.next() && s.int(0) == entry.revision
+                sqlite3_reset(s.handle)
+            }
+            if !valid {
+                documents.removeValue(forKey: entry.key); cacheBytes -= entry.cost
+            }
         }
     }
     private func document(_ key: Int64, revision: Int64) throws -> CachedTopicDocument {
         if let entry = documents[key] {
-            if entry.revision == revision { cacheHits += 1; touch(entry); return entry }
-            unlink(entry); documents.removeValue(forKey: key); cacheBytes -= entry.cost
+            if entry.revision == revision { cacheHits += 1; return entry }
+            documents.removeValue(forKey: key); cacheBytes -= entry.cost
         }
         let s = try statement(key < 0 ? "SELECT folded,bytes,boundaries FROM topic_chunks WHERE id=?" : "SELECT folded,bytes,boundaries FROM topic_docs WHERE topic=?")
         sqlite3_bind_int64(s.handle, 1, key < 0 ? -key : key)
@@ -521,8 +511,7 @@ public final class AITopicIndex {
         // A full scan must not evict the next documents that the same scan will need.
         // Keep admitted documents stable; revisions release stale entries on lookup.
         if entry.cost <= documentCacheBudget - cacheBytes {
-            entry.previous = cacheTail; cacheTail?.next = entry; cacheTail = entry
-            if cacheHead == nil { cacheHead = entry }; documents[key] = entry; cacheBytes += entry.cost
+            documents[key] = entry; cacheBytes += entry.cost
         }
         return entry
     }
@@ -568,6 +557,23 @@ public final class AITopicIndex {
             if let provider = AITopicProvider(rawValue: statement.text(0)) {
                 result[provider] = (Int(statement.int(1)), statement.double(2))
             }
+        }
+        return result
+    }
+
+    public func projectSummaries(provider: AITopicProvider, includeArchived: Bool = false) throws -> [String: (count: Int, latestModified: Double)] {
+        let archivedClause = includeArchived ? "" : " AND archived=0"
+        let statement = try sql.prepare("SELECT project, count(*), max(modified) FROM topics WHERE provider=?" + archivedClause + " GROUP BY project")
+        statement.bind([provider.rawValue])
+        var result: [String: (count: Int, latestModified: Double)] = [:]
+        while try statement.next() {
+            let key = statement.text(0).trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = Int(statement.int(1))
+            let latest = statement.double(2)
+            var entry = result[key] ?? (count: 0, latestModified: 0)
+            entry.count += count
+            if latest > entry.latestModified { entry.latestModified = latest }
+            result[key] = entry
         }
         return result
     }
@@ -675,7 +681,7 @@ public final class AITopicIndex {
         return (matches.allSatisfy { $0 }, excerpt)
     }
 
-    public func search(_ query: String, provider: AITopicProvider? = nil, providers: Set<AITopicProvider>? = nil, limit requestedLimit: Int = 100, includeArchived: Bool = false, pinyin: Bool = true, isCancelled: @escaping () -> Bool = { false }) throws -> AITopicSearchResult {
+    public func search(_ query: String, provider: AITopicProvider? = nil, providers: Set<AITopicProvider>? = nil, project: String? = nil, limit requestedLimit: Int = 100, includeArchived: Bool = false, pinyin: Bool = true, isCancelled: @escaping () -> Bool = { false }) throws -> AITopicSearchResult {
         let began = CFAbsoluteTimeGetCurrent(), limit = max(1, requestedLimit)
         lastSearchStats = (0, 0); cacheHits = 0; resultCacheHits = 0; lastVerifiedMessageRanges = 0
         func result(_ topics: [AITopic], _ more: Bool = false) -> AITopicSearchResult { .init(topics: topics, hasMore: more, elapsedMs: (CFAbsoluteTimeGetCurrent() - began) * 1000) }
@@ -690,7 +696,7 @@ public final class AITopicIndex {
         if cacheEpoch?.version != version || cacheEpoch?.changes != changes {
             try pruneDocuments(); cacheEpoch = (version, changes)
         }
-        let cacheKey = TopicSearchCacheKey(terms: terms, provider: provider?.rawValue, providers: providers.map { $0.map(\.rawValue).sorted() }, limit: limit, includeArchived: includeArchived, pinyin: pinyin)
+        let cacheKey = TopicSearchCacheKey(terms: terms, provider: provider?.rawValue, providers: providers.map { $0.map(\.rawValue).sorted() }, project: project, limit: limit, includeArchived: includeArchived, pinyin: pinyin)
         if let cached = cachedSearches.first, cached.version != version || cached.changes != changes {
             cachedSearches.removeAll(keepingCapacity: true); searchCacheBytes = 0
         }
@@ -723,6 +729,7 @@ public final class AITopicIndex {
             var conditions: [String] = ["t.provider IN (" + Array(repeating: "?", count: knownProviders.count).joined(separator: ",") + ")"]
             if !includeArchived { conditions.insert("t.archived=0", at: 0) }
             if let provider { conditions.append("t.provider=?"); bindings.append(provider.rawValue) }
+            if let project { conditions.append("trim(t.project)=?"); bindings.append(project) }
             if let providers {
                 let values = providers.sorted { $0.rawValue < $1.rawValue }
                 conditions.append("t.provider IN (" + Array(repeating: "?", count: values.count).joined(separator: ",") + ")")
@@ -778,27 +785,28 @@ public final class AITopicIndex {
             if pinyin && !needles.isEmpty && topics.count < limit && needles.allSatisfy({ $0.allSatisfy { $0 < 128 } }) {
                 var matchedKeys = Set(topics.map(\.key))
                 let (pConditions, pBindings) = baseFilters()
-                let ps = try sql.prepare("SELECT t.session,t.provider,t.title,t.project,t.modified,t.desktop,t.transcript,t.archived,t.excerpt FROM topics t WHERE " + pConditions.joined(separator: " AND ") + " ORDER BY t.modified DESC,t.id")
+                let ps = try sql.prepare("SELECT t.session,t.provider,t.title,t.project,t.modified,t.desktop,t.transcript,t.archived,t.excerpt,t.id FROM topics t WHERE " + pConditions.joined(separator: " AND ") + " ORDER BY t.modified DESC,t.id")
                 ps.bind(pBindings)
                 var full: [UInt8] = [], initials: [UInt8] = []
                 while try ps.next() {
                     if isCancelled() { return result([]) }
-                    let candidate = Self.topic(ps)
-                    if matchedKeys.contains(candidate.key) { continue }
-                    var title = candidate.title
-                    title.makeContiguousUTF8()
-                    let matched = title.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
-                        guard bytes.contains(where: { $0 >= 128 }), Pinyin.shared.keys(for: bytes, full: &full, initials: &initials) else { return false }
-                        return needles.allSatisfy { needle in
-                            full.withUnsafeBufferPointer { Self.find($0, needle) != nil }
-                                || initials.withUnsafeBufferPointer { Self.find($0, needle) != nil }
-                        }
-                    } ?? false
-                    if matched {
-                        if topics.count == limit { return completed(topics, true) }
-                        matchedKeys.insert(candidate.key)
-                        topics.append(candidate)
+                    // Fast pre-check on raw title UTF-8 bytes before materializing all 9 columns.
+                    guard let titlePtr = sqlite3_column_text(ps.handle, 2) else { continue }
+                    let titleLen = Int(sqlite3_column_bytes(ps.handle, 2))
+                    guard titleLen > 0 else { continue }
+                    let rawTitle = UnsafeBufferPointer(start: titlePtr, count: titleLen)
+                    guard rawTitle.contains(where: { $0 >= 128 }),
+                          Pinyin.shared.keys(for: rawTitle, full: &full, initials: &initials) else { continue }
+                    let matched = needles.allSatisfy { needle in
+                        full.withUnsafeBufferPointer { Self.find($0, needle) != nil }
+                            || initials.withUnsafeBufferPointer { Self.find($0, needle) != nil }
                     }
+                    guard matched else { continue }
+                    let key = ps.text(9)
+                    if matchedKeys.contains(key) { continue }
+                    if topics.count == limit { return completed(topics, true) }
+                    matchedKeys.insert(key)
+                    topics.append(Self.topic(ps))
                 }
             }
             if isCancelled() { return result([]) }

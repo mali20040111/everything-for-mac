@@ -6,7 +6,7 @@
 *不依赖 Spotlight · 仅 ~47 字节/条目内存 · 内置预览窗格、Everything 扩展语法、7 大 AI 平台与本地 MCP Server。*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.1-2563eb?style=flat-square" alt="Release v1.0.1"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.2-2563eb?style=flat-square" alt="Release v1.0.2"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/内存占用-~47%20B%2F条目-059669?style=flat-square" alt="~47 字节/条目内存">
   <img src="https://img.shields.io/badge/MCP-内置本地服务-7c3aed?style=flat-square" alt="内置本地 MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.1</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.2</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -70,7 +70,7 @@
 - **完整支持**：**Claude Code**（CLI 与桌面端）、**Codex**、**WorkBuddy**、**Antigravity**、**DeepSeek Harness**、**Cursor**、**OpenCode**。
 - **平台 → 项目两级目录浏览**：在「AI 话题」标签空查询时先按已安装平台分组，进入平台后通过 SQL `GROUP BY` 按**项目文件夹**（及无项目的「其他对话」）整齐归类——单击、双击、`↵` 或 `→` 逐级进入（`←` / `Esc` 逐级返回）；任意层级直接输入关键字即可即时全文搜索。
 - **未安装严格隐藏**：本机未安装且无缓存话题的 AI 工具绝不在设置页、AI 话题页或 MCP 中显示。
-- **可靠只读同步**：支持 Cursor 主键 B-Tree 范围扫描、WAL 安全忙等待重试、UTF-8 快速路径拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
+- **可靠只读同步与零功耗控制**：支持 Cursor 主键 B-Tree 范围扫描、WAL 安全忙等待重试（屏蔽 `-shm` 自触发循环）、可单独关闭的**实时后台监听**开关与**立即同步**按钮、UTF-8 快速路径拼音标题搜索、`dm:` 日期筛选、归档话题开关，彻底修复 Codex 已删除会话被残留日志复活、Antigravity / OpenCode 内部子代理误导入等问题。
 
 <p align="center">
   <picture>
@@ -163,14 +163,14 @@
 | <kbd>空格</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look 预览（支持多选与空框预览） |
 | <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | 拷贝文件 / 拷贝路径 / 拷贝名称 |
 | <kbd>⌘</kbd><kbd>⌫</kbd> | 移到废纸篓（支持 `Shift` 多选批量删除） |
-| <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> / <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> | 切换分类 / 清空搜索 / 打开语法速查 |
+| <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> / <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> / <kbd>⌘</kbd><kbd>Q</kbd> | 切换分类 / 清空搜索 / 打开语法速查 / 退出 Everything |
 
 ---
 
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.1-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.2-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Everything.app"

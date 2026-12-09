@@ -216,4 +216,106 @@ final class BugFixUITests: XCTestCase {
         server.stop()
         XCTAssertFalse(server.isRunning)
     }
+
+    func testAITopicFileWatcherIgnoresUnrelatedDirectoryFilesLikeSHM() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingWatcher-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let db = root.appendingPathComponent("state_5.sqlite")
+        let wal = root.appendingPathComponent("state_5.sqlite-wal")
+        let shm = root.appendingPathComponent("state_5.sqlite-shm")
+        let unrelated = root.appendingPathComponent("logs_2.sqlite-wal")
+        try Data("db".utf8).write(to: db)
+
+        let queue = DispatchQueue(label: "test.watcher.shm")
+        let lock = NSLock()
+        var fires = 0
+        let watcher = AITopicFileWatcher(directories: [root.path], files: [db.path, wal.path], queue: queue) {
+            lock.lock(); fires += 1; lock.unlock()
+        }
+        defer { watcher.stop() }
+
+        // Creating and modifying -shm or unrelated sibling files must NOT fire the watcher.
+        try Data("shm1".utf8).write(to: shm)
+        try Data("shm2".utf8).write(to: shm)
+        try Data("log1".utf8).write(to: unrelated)
+        Thread.sleep(forTimeInterval: 0.25)
+        lock.lock(); let noisyFires = fires; lock.unlock()
+        XCTAssertEqual(noisyFires, 0, "Sibling -shm / log files must not trigger DB watcher")
+
+        // Creating the actual watched -wal file MUST fire the watcher.
+        try Data("wal1".utf8).write(to: wal)
+        let deadline = Date().addingTimeInterval(2.0)
+        var targetFires = 0
+        while Date() < deadline {
+            lock.lock(); targetFires = fires; lock.unlock()
+            if targetFires > 0 { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertGreaterThan(targetFires, 0, "Creating a watched -wal file must fire watcher")
+    }
+
+    func testAITopicManagerLiveSyncOffKeepsTopicsSearchableAndAllowsManualSync() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingLiveSync-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        let project = home.appendingPathComponent(".claude/projects/demo")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id1 = UUID().uuidString.lowercased()
+        let row1 = try JSONSerialization.data(withJSONObject: ["type": "user", "message": ["content": "initial-topic-alpha"]]) + Data([10])
+        try row1.write(to: project.appendingPathComponent("\(id1).jsonl"))
+
+        let suite = "maceverything-livesync-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "aiTopicsLiveSync")
+
+        let dbURL = root.appendingPathComponent("index.sqlite")
+        let manager = AITopicManager(defaults: defaults, url: dbURL, locations: .init(home: home), detectProviders: { [.claude] })
+        manager.start()
+        defer { manager.stop() }
+        XCTAssertFalse(manager.liveSync)
+        XCTAssertFalse(manager.indexing)
+
+        // Manual sync imports existing topic even while liveSync is OFF.
+        manager.syncNow()
+        let deadline = Date().addingTimeInterval(4.0)
+        while (manager.count != 1 || manager.indexing) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(manager.count, 1)
+        let found = try manager.readSearch("initial-topic-alpha", isCancelled: { false })
+        XCTAssertEqual(found.topics.map(\.id), [id1])
+    }
+
+    func testSettingsWindowTearsDownHostingControllerOnCloseAndReattachesOnPresent() {
+        _ = NSApplication.shared
+        let suite = "maceverything-settings-close-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = SettingsModel(snapshot: true, languageDefaults: defaults, preferences: defaults)
+        let controller = SettingsWindowController(model: model)
+        XCTAssertNotNil(controller.window?.contentViewController)
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        XCTAssertNil(controller.window?.contentViewController, "Closing Settings must detach SwiftUI hosting view to stop background layout churn")
+
+        controller.present()
+        XCTAssertNotNil(controller.window?.contentViewController)
+        controller.window?.orderOut(nil)
+    }
+
+    func testFooterQuitButtonInvokesQuitAction() throws {
+        _ = NSApplication.shared
+        let controller = SearchViewController(snapshot: true)
+        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 560)
+        controller.view.layoutSubtreeIfNeeded()
+        let quitBtn = try XCTUnwrap(controller.footer.subviews.compactMap { $0 as? QuitButton }.first)
+        var quitCount = 0
+        controller.onQuit = { quitCount += 1 }
+        quitBtn.performClick(nil)
+        XCTAssertEqual(quitCount, 1)
+    }
 }

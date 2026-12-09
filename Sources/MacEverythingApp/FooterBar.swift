@@ -29,7 +29,9 @@ final class FooterBar: FlippedView {
     private let status = Theme.label(11.5, .regular, .tertiaryLabelColor)
     private let hints = [KeyHint("↩", L10n.text("hint.open")), KeyHint("⌘↩", L10n.text("hint.reveal")), KeyHint("⌘Y", L10n.text("hint.preview")), KeyHint("⌘C", L10n.text("hint.copy"))]
     private let settings = SettingsButton()
+    private let quitButton = QuitButton()
     var onSettings: (() -> Void)?
+    var onQuit: (() -> Void)?
     private let syntax = KeyHint("⌘/", L10n.text("hint.syntax"))
     var fileActions = true { didSet { if fileActions != oldValue { hints[3].localize(L10n.text(fileActions ? "hint.copy" : "hint.copyResult")); needsLayout = true } } }
     var spacePreview = false { didSet { if spacePreview != oldValue { updatePreviewKey() } } }
@@ -42,8 +44,9 @@ final class FooterBar: FlippedView {
         super.init(frame: frame)
         status.wantsLayer = true; toast.wantsLayer = true; toast.alphaValue = 0
         toast.lineBreakMode = .byTruncatingMiddle
-        addSubview(status); addSubview(toast); hints.forEach(addSubview); addSubview(syntax); addSubview(settings)
+        addSubview(status); addSubview(toast); hints.forEach(addSubview); addSubview(syntax); addSubview(quitButton); addSubview(settings)
         settings.onPress = { [weak self] in self?.onSettings?() }
+        quitButton.onPress = { [weak self] in self?.onQuit?() }
         actionable = false
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -68,7 +71,7 @@ final class FooterBar: FlippedView {
     func localize() {
         updatePreviewKey()
         for (hint, key) in zip(hints, ["open", "reveal", "preview", "copy"]) { hint.localize(L10n.text("hint." + (key == "copy" && !fileActions ? "copyResult" : key))) }
-        syntax.localize(L10n.text("hint.syntax")); settings.localize()
+        syntax.localize(L10n.text("hint.syntax")); settings.localize(); quitButton.localize()
         if let (kind, value) = toastContent { toast.stringValue = Presentation.toastText(kind, value: value, chinese: L10n.chinese) }
         needsLayout = true
     }
@@ -79,7 +82,8 @@ final class FooterBar: FlippedView {
         let visibleHints = actionable && !warning ? activeHints + [syntax] : [syntax]
         hints.forEach { $0.isHidden = !actionable || warning || !activeHints.contains($0) }
         settings.frame = NSRect(x: bounds.width - 18 - settings.desiredWidth, y: 4, width: settings.desiredWidth, height: 26)
-        var x = settings.frame.minX - 14 - visibleHints.reduce(0) { $0 + $1.desiredWidth } - CGFloat(visibleHints.count - 1) * 10
+        quitButton.frame = NSRect(x: settings.frame.minX - 6 - quitButton.desiredWidth, y: 4, width: quitButton.desiredWidth, height: 26)
+        var x = quitButton.frame.minX - 12 - visibleHints.reduce(0) { $0 + $1.desiredWidth } - CGFloat(visibleHints.count - 1) * 10
         status.frame = NSRect(x: 22, y: 9, width: max(0, x - 38), height: 16)
         toast.frame = status.frame
         for hint in visibleHints { hint.frame = NSRect(x: x, y: 8, width: hint.desiredWidth, height: 18); x += hint.desiredWidth + 10 }

@@ -187,6 +187,24 @@ public final class AITopicIndexer {
         let identity: CodexMetadataSourceIdentity
         let rows: [String: CodexMetadataCacheEntry]
     }
+    private struct CodexDatabasePairStamp: Equatable {
+        let path: String
+        let db: CodexFileStamp
+        let dbHeader: Data
+        let wal: CodexFileStamp?
+        let walHeader: Data
+    }
+    private struct CodexHistoryCache {
+        let stamp: CodexDatabasePairStamp
+        let metadataSignature: [CodexHistoryMetaKey]
+        let imported: Set<String>
+        let canonicalHistoryPaths: Set<String>
+    }
+    private struct CodexHistoryMetaKey: Equatable {
+        let id: String
+        let modified: Double
+        let transcript: String
+    }
     private struct ClaudeHistoryPlan {
         let paths: [URL]
         var nextIndex = 0
@@ -231,6 +249,7 @@ public final class AITopicIndexer {
     private var codexMetadataSnapshot: [AITopic] = []
     private var codexMetadataCache: CodexMetadataCache?
     private var codexMetadataDirtyKeys = Set<String>()
+    private var codexHistoryCache: CodexHistoryCache?
     private var claudeHistoryPlan: ClaudeHistoryPlan?
     private var codexHistoryPlan: CodexHistoryPlan?
     public init(index: AITopicIndex, locations: AITopicLocations = .local) { self.index = index; self.locations = locations }
@@ -523,64 +542,80 @@ public final class AITopicIndexer {
         }
         guard var plan = codexHistoryPlan else { return true }
         if !plan.historyScanned {
-            if let url = database(locations.codex, prefix: "thread_history_"), let source = try? AITopicSQL.openReadOnlySource(url),
-               (try source.tables()).contains("thread_items") {
-                let columns = try source.columns("thread_items")
-                if ["thread_id", "item_id", "item_type", "item_json", "rollout_ordinal"].allSatisfy(columns.contains) {
-                    let ordinal = columns.contains("updated_at_ordinal") ? "COALESCE(updated_at_ordinal,rollout_ordinal)" : "rollout_ordinal"
-                    let identity = Self.fileIdentity(url)
-                    let summary = try source.prepare("SELECT COUNT(*),MAX(rollout_ordinal) FROM thread_items WHERE thread_id=?")
-                    let latestUpdate = columns.contains("updated_at_ordinal") ? try source.prepare("SELECT updated_at_ordinal FROM thread_items WHERE thread_id=? ORDER BY updated_at_ordinal DESC LIMIT 1") : nil
-                    while plan.nextMetadataIndex < plan.metadata.count {
-                        if shouldYield() { codexHistoryPlan = plan; return false }
-                        try checkCancellation()
-                        let i = plan.nextMetadataIndex, topic = plan.metadata[i]
-                        let path = url.path + ":" + topic.id
-                        let cursor = try index.cursor(path)
-                        sqlite3_reset(summary.handle); summary.bind([topic.id]); _ = try summary.next()
-                        let count = summary.int(0), lastOrdinal = summary.int(1)
-                        sqlite3_reset(summary.handle)
-                        var update = lastOrdinal
-                        if let latestUpdate {
-                            sqlite3_reset(latestUpdate.handle); latestUpdate.bind([topic.id])
-                            if try latestUpdate.next() { update = max(update, latestUpdate.int(0)) }
-                            sqlite3_reset(latestUpdate.handle)
-                        }
-                        // Covering source indexes detect older updates/deletions without rereading every message ID.
-                        let fingerprint = identity + ":" + String(topic.modified) + ":" + String(count) + ":" + String(lastOrdinal) + ":" + String(update)
-                        if i >= 20 && cursor?.identity == fingerprint {
-                            plan.imported.insert(topic.id)
-                            if !topic.transcript.isEmpty { plan.canonicalHistoryPaths.insert(Self.normalizedPath(topic.transcript, relativeTo: locations.codex)) }
-                            plan.nextMetadataIndex += 1; codexHistoryPlan = plan
-                            continue
-                        }
-                        var offset = cursor?.identity.hasPrefix(identity + ":") == true ? cursor!.offset : -1
-                        let live = try source.prepare("SELECT item_id FROM thread_items WHERE thread_id=? AND item_type IN ('userMessage','agentMessage')")
-                        live.bind([topic.id]); var liveKeys = Set<String>()
-                        while try live.next() { try checkCancellation(); liveKeys.insert("history:" + live.text(0)) }
-                        if try index.reconcileMessages(topic.key, prefix: "history:", liveKeys: liveKeys) { offset = -1 }
-                        let statement = try source.prepare("SELECT item_id,item_json,\(ordinal) FROM thread_items WHERE thread_id=? AND \(ordinal)>=? AND item_type IN ('userMessage','agentMessage') ORDER BY rollout_ordinal")
-                        statement.bind([topic.id]); sqlite3_bind_int64(statement.handle, 2, offset)
-                        var last = offset, found = false
-                        try index.transaction {
-                            if offset == -1 { try index.removeMessages(topic.key, prefix: "history:") }
-                            while try statement.next() {
-                                try checkCancellation()
-                                found = true; last = max(last, statement.int(2))
-                                guard let object = try? JSONSerialization.jsonObject(with: Data(statement.text(1).utf8)) as? [String: Any], let message = AITopicTranscript.codex(object) else { continue }
-                                try index.message(topic.key, key: "history:" + statement.text(0), body: message.body)
+            if let url = database(locations.codex, prefix: "thread_history_") {
+                let metaSig = plan.metadata.map { CodexHistoryMetaKey(id: $0.id, modified: $0.modified, transcript: $0.transcript) }
+                let pairStamp = Self.codexDatabasePairStamp(url)
+                if let pairStamp, let cached = codexHistoryCache, cached.stamp == pairStamp, cached.metadataSignature == metaSig {
+                    plan.imported.formUnion(cached.imported)
+                    plan.canonicalHistoryPaths.formUnion(cached.canonicalHistoryPaths)
+                    plan.nextMetadataIndex = plan.metadata.count
+                } else if let source = try? AITopicSQL.openReadOnlySource(url),
+                   (try source.tables()).contains("thread_items") {
+                    let columns = try source.columns("thread_items")
+                    if ["thread_id", "item_id", "item_type", "item_json", "rollout_ordinal"].allSatisfy(columns.contains) {
+                        let ordinal = columns.contains("updated_at_ordinal") ? "COALESCE(updated_at_ordinal,rollout_ordinal)" : "rollout_ordinal"
+                        let identity = Self.fileIdentity(url)
+                        let summary = try source.prepare("SELECT COUNT(*),MAX(rollout_ordinal) FROM thread_items WHERE thread_id=?")
+                        let latestUpdate = columns.contains("updated_at_ordinal") ? try source.prepare("SELECT updated_at_ordinal FROM thread_items WHERE thread_id=? ORDER BY updated_at_ordinal DESC LIMIT 1") : nil
+                        while plan.nextMetadataIndex < plan.metadata.count {
+                            if shouldYield() { codexHistoryPlan = plan; return false }
+                            try checkCancellation()
+                            let i = plan.nextMetadataIndex, topic = plan.metadata[i]
+                            let path = url.path + ":" + topic.id
+                            let cursor = try index.cursor(path)
+                            sqlite3_reset(summary.handle); summary.bind([topic.id]); _ = try summary.next()
+                            let count = summary.int(0), lastOrdinal = summary.int(1)
+                            sqlite3_reset(summary.handle)
+                            var update = lastOrdinal
+                            if let latestUpdate {
+                                sqlite3_reset(latestUpdate.handle); latestUpdate.bind([topic.id])
+                                if try latestUpdate.next() { update = max(update, latestUpdate.int(0)) }
+                                sqlite3_reset(latestUpdate.handle)
                             }
-                            if found || offset >= 0 || cursor != nil { try index.cursor(path, identity: fingerprint, offset: last, topic: topic.key, kind: "history") }
+                            // Covering source indexes detect updates/deletions without rereading every message ID.
+                            let fingerprint = identity + ":" + String(topic.modified) + ":" + String(count) + ":" + String(lastOrdinal) + ":" + String(update)
+                            if cursor?.identity == fingerprint {
+                                plan.imported.insert(topic.id)
+                                if !topic.transcript.isEmpty { plan.canonicalHistoryPaths.insert(Self.normalizedPath(topic.transcript, relativeTo: locations.codex)) }
+                                plan.nextMetadataIndex += 1; codexHistoryPlan = plan
+                                continue
+                            }
+                            var offset = cursor?.identity.hasPrefix(identity + ":") == true ? cursor!.offset : -1
+                            let live = try source.prepare("SELECT item_id FROM thread_items WHERE thread_id=? AND item_type IN ('userMessage','agentMessage')")
+                            live.bind([topic.id]); var liveKeys = Set<String>()
+                            while try live.next() { try checkCancellation(); liveKeys.insert("history:" + live.text(0)) }
+                            if try index.reconcileMessages(topic.key, prefix: "history:", liveKeys: liveKeys) { offset = -1 }
+                            let statement = try source.prepare("SELECT item_id,item_json,\(ordinal) FROM thread_items WHERE thread_id=? AND \(ordinal)>=? AND item_type IN ('userMessage','agentMessage') ORDER BY rollout_ordinal")
+                            statement.bind([topic.id]); sqlite3_bind_int64(statement.handle, 2, offset)
+                            var last = offset, found = false
+                            try index.transaction {
+                                if offset == -1 { try index.removeMessages(topic.key, prefix: "history:") }
+                                while try statement.next() {
+                                    try checkCancellation()
+                                    found = true; last = max(last, statement.int(2))
+                                    guard let object = try? JSONSerialization.jsonObject(with: Data(statement.text(1).utf8)) as? [String: Any], let message = AITopicTranscript.codex(object) else { continue }
+                                    try index.message(topic.key, key: "history:" + statement.text(0), body: message.body)
+                                }
+                                if found || offset >= 0 || cursor != nil { try index.cursor(path, identity: fingerprint, offset: last, topic: topic.key, kind: "history") }
+                            }
+                            if found || offset >= 0 || cursor != nil {
+                                plan.imported.insert(topic.id)
+                                if !topic.transcript.isEmpty { plan.canonicalHistoryPaths.insert(Self.normalizedPath(topic.transcript, relativeTo: locations.codex)) }
+                                if cursor == nil { try index.removeMessages(topic.key, prefix: "file:") }
+                            }
+                            plan.nextMetadataIndex += 1; codexHistoryPlan = plan
+                            if i % 20 == 0 { progress() }
                         }
-                        if found || offset >= 0 || cursor != nil {
-                            plan.imported.insert(topic.id)
-                            if !topic.transcript.isEmpty { plan.canonicalHistoryPaths.insert(Self.normalizedPath(topic.transcript, relativeTo: locations.codex)) }
-                            try index.removeMessages(topic.key, prefix: "file:")
+                        if let pairStamp, Self.codexDatabasePairStamp(url) == pairStamp {
+                            codexHistoryCache = CodexHistoryCache(stamp: pairStamp, metadataSignature: metaSig,
+                                                                  imported: plan.imported, canonicalHistoryPaths: plan.canonicalHistoryPaths)
+                        } else {
+                            codexHistoryCache = nil
                         }
-                        plan.nextMetadataIndex += 1; codexHistoryPlan = plan
-                        if i % 20 == 0 { progress() }
                     }
                 }
+            } else {
+                codexHistoryCache = nil
             }
             plan.historyScanned = true
             codexHistoryPlan = plan
@@ -795,6 +830,23 @@ public final class AITopicIndexer {
                                        modifiedNanoseconds: Int64(status.st_mtimespec.tv_nsec),
                                        changedSeconds: Int64(status.st_ctimespec.tv_sec),
                                        changedNanoseconds: Int64(status.st_ctimespec.tv_nsec)))
+    }
+    private static func readHeaderPrefix(_ path: String, count: Int) -> Data {
+        let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return Data() }
+        defer { Darwin.close(fd) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let n = Darwin.pread(fd, &bytes, count, 0)
+        return n > 0 ? Data(bytes.prefix(n)) : Data()
+    }
+    private static func codexDatabasePairStamp(_ url: URL) -> CodexDatabasePairStamp? {
+        guard case .success(let dbStamp) = codexFileStamp(url) else { return nil }
+        let walURL = URL(fileURLWithPath: url.path + "-wal")
+        let walStamp: CodexFileStamp?
+        if case .success(let w) = codexFileStamp(walURL) { walStamp = w } else { walStamp = nil }
+        let dbHeader = readHeaderPrefix(url.path, count: 100)
+        let walHeader = walStamp != nil ? readHeaderPrefix(walURL.path, count: 32) : Data()
+        return CodexDatabasePairStamp(path: url.standardizedFileURL.path, db: dbStamp, dbHeader: dbHeader, wal: walStamp, walHeader: walHeader)
     }
     private static func readCodexFirstLine(_ url: URL) throws -> (line: Data, bytesRead: Int) {
         let handle = try FileHandle(forReadingFrom: url)

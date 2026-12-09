@@ -57,6 +57,7 @@ final class SettingsModel: ObservableObject {
     var suspendHotKey: (() -> Void)?
     var registerHotKey: ((UInt32, UInt32) -> Bool)?
     var onContentChange: (() -> Void)?
+    var onQuit: (() -> Void)?
     private let snapshotStore: IndexStore?
     private var keyMonitor: Any?
     private var timer: Timer?
@@ -372,6 +373,14 @@ private struct SettingsForm: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
+                        Text(L10n.text("settings.quitTitle")); Spacer()
+                        Button(L10n.text("menu.quit"), role: .destructive) { model.onQuit?() }
+                            .disabled(model.onQuit == nil)
+                    }
+                    hint(L10n.text("settings.quitHint"))
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
                         Text(L10n.text("settings.shortcut")); Spacer()
                         ShortcutRecorder(model: model).frame(width: 120, height: 24)
                     }
@@ -578,8 +587,12 @@ final class SettingsWindow: NSWindow {
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let model: SettingsModel
+    private let appExtension: ApplicationExtension?
+    private let externalDrives: ExternalDriveCatalog
     init(model: SettingsModel, appExtension: ApplicationExtension? = nil, externalDrives: ExternalDriveCatalog = ExternalDriveCatalog()) {
         self.model = model
+        self.appExtension = appExtension
+        self.externalDrives = externalDrives
         model.externalDrives = externalDrives
         model.additionalSources = { [weak appExtension, weak externalDrives] in
             (externalDrives?.searchSources() ?? []) + (appExtension?.searchSources() ?? [])
@@ -588,23 +601,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window.title = L10n.text("settings.title"); window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: SettingsForm(model: model, appExtension: appExtension, externalDrives: externalDrives, window: { [weak window] in window }))
+        attachContent()
         model.onContentChange = { [weak self] in self?.resizeToContent() }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    private func attachContent() {
+        guard let window else { return }
+        window.contentViewController = NSHostingController(rootView: SettingsForm(model: model, appExtension: appExtension, externalDrives: externalDrives, window: { [weak window] in window }))
+    }
     func present() {
         guard let window else { return }
+        if window.contentViewController == nil { attachContent() }
         if !window.isVisible { model.startRefreshing(); resizeToContent(); window.center() }
         window.makeKeyAndOrderFront(nil)
     }
     private func resizeToContent() {
-        window?.title = L10n.text("settings.title")
-        window?.setContentSize(NSSize(width: 540, height: model.contentHeight))
+        guard let window, window.isVisible || window.contentViewController != nil else { return }
+        window.title = L10n.text("settings.title")
+        window.setContentSize(NSSize(width: 540, height: model.contentHeight))
     }
     func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
         (client as? ExcludedExtensionsField)?.editor
     }
-    func windowWillClose(_ notification: Notification) { model.stopRefreshing() }
+    func windowWillClose(_ notification: Notification) {
+        model.stopRefreshing()
+        // Tear down the SwiftUI hosting graph when hidden so background @Published changes never trigger offscreen layouts.
+        window?.contentViewController = nil
+    }
     func windowDidResignKey(_ notification: Notification) { model.cancelRecording() }
     func windowDidBecomeKey(_ notification: Notification) { model.refresh() }
 }

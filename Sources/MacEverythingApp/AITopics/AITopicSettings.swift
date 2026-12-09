@@ -20,6 +20,11 @@ struct AITopicSettings: View {
                 Toggle(text("topicsEnabled"), isOn: Binding(get: { manager.enabled }, set: manager.setEnabled))
                 Text(text("topicsPrivacy")).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            VStack(alignment: .leading, spacing: 5) {
+                Toggle(text("topicsLiveSync"), isOn: Binding(get: { manager.liveSync }, set: manager.setLiveSync))
+                    .disabled(!manager.enabled)
+                Text(text("topicsLiveSyncHint")).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if manager.visibleProviders.isEmpty {
                 Text(text("topicsNoInstalledProviders"))
                     .font(.footnote)
@@ -32,13 +37,18 @@ struct AITopicSettings: View {
             }
             Toggle(text("topicsIncludeArchived"), isOn: Binding(get: { manager.includeArchived }, set: manager.setIncludeArchived))
                 .padding(.vertical, 5)
-            if manager.indexing {
-                Text(text("topicsBuildingShort")).font(.footnote).foregroundStyle(.secondary)
-            } else if manager.failed {
-                Button(text("action.retry")) { manager.requestRefresh(immediate: true) }
-            } else {
-                Text(text("topicsDone", String(manager.count)) + " · " + text("topicsSize", ByteCountFormatter.string(fromByteCount: manager.diskBytes, countStyle: .file)))
-                    .font(.footnote).foregroundStyle(.secondary)
+            HStack {
+                if manager.indexing {
+                    Text(text("topicsBuildingShort")).font(.footnote).foregroundStyle(.secondary)
+                } else if manager.failed {
+                    Button(text("action.retry")) { manager.syncNow() }
+                } else {
+                    Text(text("topicsDone", String(manager.count)) + " · " + text("topicsSize", ByteCountFormatter.string(fromByteCount: manager.diskBytes, countStyle: .file)))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(text("topicsSyncNow")) { manager.syncNow() }
+                    .disabled(!manager.enabled || manager.indexing)
             }
         }
     }

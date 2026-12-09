@@ -244,6 +244,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     var hidePanel: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onQuit: (() -> Void)?
     var onPreviewPaneToggle: (() -> Void)?
     init(snapshot: Bool, preferences: UserDefaults = .standard, frecency: FrecencyStore? = nil) {
         self.snapshot = snapshot
@@ -327,6 +328,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             panel.makeKey()
         }
         footer.onSettings = { [weak self] in self?.onSettings?() }
+        footer.onQuit = { [weak self] in self?.onQuit?() }
         languageObserver = NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak self] _ in self?.localize() }
         setState(.indexing)
         if !snapshot {
@@ -855,6 +857,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             }
             return false
         case "w": hidePanel?(); return true
+        case "q" where modifiers == .command: onQuit?(); return true
         case ",": onSettings?(); return true
         case "1"..."9": filters.select((Int(key) ?? 1) - 1); return true
         default: return false

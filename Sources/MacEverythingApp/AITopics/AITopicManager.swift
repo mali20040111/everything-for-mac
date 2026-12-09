@@ -6,6 +6,7 @@ import SQLite3
 /// Separate serial connections let reads continue while the importer commits individual topics.
 final class AITopicManager: ObservableObject {
     @Published private(set) var enabled: Bool
+    @Published private(set) var liveSync: Bool
     @Published private(set) var includeArchived: Bool
     @Published private(set) var enabledProviders: Set<AITopicProvider>
     @Published private(set) var installedProviders: Set<AITopicProvider>
@@ -34,6 +35,7 @@ final class AITopicManager: ObservableObject {
     private let eventQueue = DispatchQueue(label: "com.mali.maceverything.topics.events", qos: .utility)
     private let lock = NSLock()
     private var enabledFlag = true
+    private var liveSyncFlag = true
     private var installedProvidersStore = Set<AITopicProvider>()
     private var selectedProviders = Set(AITopicProvider.allCases)
     private var showArchived = false
@@ -64,6 +66,8 @@ final class AITopicManager: ObservableObject {
         self.url = url ?? Self.defaultURL
         let initialEnabled = defaults.object(forKey: "aiTopicsEnabled") as? Bool ?? true
         enabled = initialEnabled; enabledFlag = initialEnabled
+        let initialLiveSync = defaults.object(forKey: "aiTopicsLiveSync") as? Bool ?? true
+        liveSync = initialLiveSync; liveSyncFlag = initialLiveSync
         let archived = defaults.bool(forKey: "aiTopicsIncludeArchived")
         includeArchived = archived; showArchived = archived
         let installed = detectProviders()
@@ -104,8 +108,26 @@ final class AITopicManager: ObservableObject {
     }
     deinit { stopWatchers(); timer?.invalidate() }
     func setEnabled(_ value: Bool) {
+        guard enabled != value else { return }
         locked { enabledFlag = value }
         enabled = value; defaults.set(value, forKey: "aiTopicsEnabled"); enabledChanged()
+    }
+    func setLiveSync(_ value: Bool) {
+        guard liveSync != value else { return }
+        locked { liveSyncFlag = value }
+        liveSync = value; defaults.set(value, forKey: "aiTopicsLiveSync")
+        if value {
+            enabledChanged()
+        } else {
+            locked { lifecycle += 1 }
+            pending?.cancel(); pending = nil; timer?.invalidate(); timer = nil
+            stopWatchers()
+            syncQueue = AITopicSyncQueue()
+            if indexing { indexing = false; onStatusChange?() }
+        }
+    }
+    func syncNow() {
+        requestRefresh(immediate: true)
     }
     func setIncludeArchived(_ value: Bool) {
         guard includeArchived != value else { return }
@@ -140,9 +162,14 @@ final class AITopicManager: ObservableObject {
         syncQueue = AITopicSyncQueue(); failedProviders.removeAll()
         onAvailabilityChange?()
         guard usable else {
-            indexing = false; failed = false
+            if indexing { indexing = false }
+            if failed { failed = false }
             releaseConnections()
             onChange?(); return
+        }
+        guard locked({ liveSyncFlag }) else {
+            refreshCount()
+            return
         }
         // Pre-canonicalize static provider roots once instead of syscalling on every FSEvent.
         canonicalRoots = [
@@ -188,30 +215,34 @@ final class AITopicManager: ObservableObject {
         }
         _ = watcher?.start()
         if providers.contains(.codex) {
-            databaseWatchers[.codex] = AITopicFileWatcher(paths: codexDatabasePaths(), queue: eventQueue) { [weak self] in
+            databaseWatchers[.codex] = AITopicFileWatcher(directories: [locations.codex.path], files: codexDatabaseFiles(), queue: eventQueue) { [weak self] in
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.codex]) }
             }
         }
         if providers.contains(.workbuddy) {
-            databaseWatchers[.workbuddy] = AITopicFileWatcher(paths: [locations.workbuddy.path, locations.workbuddy.appendingPathComponent("workbuddy.db").path, locations.workbuddy.appendingPathComponent("workbuddy.db-wal").path], queue: eventQueue) { [weak self] in
+            databaseWatchers[.workbuddy] = AITopicFileWatcher(
+                directories: [locations.workbuddy.path],
+                files: [locations.workbuddy.appendingPathComponent("workbuddy.db").path, locations.workbuddy.appendingPathComponent("workbuddy.db-wal").path],
+                queue: eventQueue
+            ) { [weak self] in
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.workbuddy]) }
             }
         }
         if providers.contains(.cursor) {
             let dir = locations.cursor.appendingPathComponent("User/globalStorage")
             let db = dir.appendingPathComponent("state.vscdb")
-            databaseWatchers[.cursor] = AITopicFileWatcher(paths: [dir.path, db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
+            databaseWatchers[.cursor] = AITopicFileWatcher(directories: [dir.path], files: [db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.cursor]) }
             }
         }
         if providers.contains(.opencode) {
             let db = locations.opencode.appendingPathComponent("opencode.db")
-            databaseWatchers[.opencode] = AITopicFileWatcher(paths: [locations.opencode.path, db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
+            databaseWatchers[.opencode] = AITopicFileWatcher(directories: [locations.opencode.path], files: [db.path, db.path + "-wal"], queue: eventQueue) { [weak self] in
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.opencode]) }
             }
         }
-        let pollTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.requestRefresh() }
-        pollTimer.tolerance = 5.0
+        let pollTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.requestRefresh() }
+        pollTimer.tolerance = 15.0
         timer = pollTimer
         requestRefresh(immediate: true)
     }
@@ -219,19 +250,22 @@ final class AITopicManager: ObservableObject {
         visible = value
         if value { refreshProviderAvailability() }
         if value { locked { suspended = false } }
-        if value { requestRefresh(immediate: true) }
+        if value { if locked({ liveSyncFlag }) { requestRefresh(immediate: true) } }
         else { locked { queryGeneration += 1 } }
     }
     func backgroundIndexingChanged(_ busy: Bool) {
         let changed = locked { let old = suspended; suspended = busy && !visible; return old != suspended }
-        if changed && !busy { requestRefresh() }
+        if changed && !busy && locked({ liveSyncFlag }) { requestRefresh() }
     }
     private static func affectsTopics(_ path: String, provider: AITopicProvider, roots: [String]) -> Bool {
         guard let root = roots.first else { return false }
+        // Never trigger on SQLite shared-memory (-shm) files touched by our own read-only queries.
+        if path.hasSuffix("-shm") { return false }
         switch provider {
         case .antigravity:
-            return path == root || path.hasPrefix(root + "/brain/") || path == root + "/brain"
-                || path == root + "/annotations" || path.hasPrefix(root + "/annotations/")
+            return path == root || path == root + "/brain"
+                || (path.hasPrefix(root + "/brain/") && path.hasSuffix("/transcript.jsonl"))
+                || path == root + "/annotations" || (path.hasPrefix(root + "/annotations/") && path.hasSuffix(".pbtxt"))
                 || path == root + "/conversation_summaries.db" || path == root + "/conversation_summaries.db-wal"
         case .harness:
             return path == root || path.hasPrefix(root + "/sessions/") || path == root + "/sessions"
@@ -248,7 +282,9 @@ final class AITopicManager: ObservableObject {
             if path == root { return true }
             guard path.hasPrefix(root + "/") else { return false }
             let relative = String(path.dropFirst(root.count + 1))
-            return relative.hasPrefix("state_") || relative.hasPrefix("thread_history_") || relative.hasPrefix("sessions/") || relative.hasPrefix("archived_sessions/") || relative == "sessions" || relative == "archived_sessions"
+            let isCodexDB = (relative.hasPrefix("state_") || relative.hasPrefix("thread_history_"))
+                && (relative.hasSuffix(".sqlite") || relative.hasSuffix(".sqlite-wal"))
+            return isCodexDB || relative.hasPrefix("sessions/") || relative.hasPrefix("archived_sessions/") || relative == "sessions" || relative == "archived_sessions"
         case .cursor:
             return path == root || path == root + "/state.vscdb" || path == root + "/state.vscdb-wal"
         case .opencode:
@@ -264,9 +300,9 @@ final class AITopicManager: ObservableObject {
         }
         return suffix.reversed().reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
     }
-    private func codexDatabasePaths() -> [String] {
+    private func codexDatabaseFiles() -> [String] {
         let children = (try? FileManager.default.contentsOfDirectory(at: locations.codex, includingPropertiesForKeys: nil)) ?? []
-        var paths = [locations.codex.path]
+        var paths: [String] = []
         for url in children where (url.lastPathComponent.hasPrefix("state_") || url.lastPathComponent.hasPrefix("thread_history_")) && url.pathExtension == "sqlite" {
             paths.append(url.path); paths.append(url.path + "-wal")
         }
@@ -278,11 +314,19 @@ final class AITopicManager: ObservableObject {
         #endif
         guard started && isEnabled else { return }
         let selected = activeProviders
-        for (provider, fileWatcher) in databaseWatchers {
-            if provider == .codex { fileWatcher.rescan(paths: codexDatabasePaths()) }
-            else { fileWatcher.rescan() }
+        let requested = (providers ?? selected).intersection(selected)
+        guard !requested.isEmpty else { return }
+        if !databaseWatchers.isEmpty {
+            let watchers = databaseWatchers
+            eventQueue.async { [weak self] in
+                guard let self else { return }
+                for (provider, fileWatcher) in watchers where requested.contains(provider) {
+                    if provider == .codex { fileWatcher.rescan(directories: [self.locations.codex.path], files: self.codexDatabaseFiles()) }
+                    else { fileWatcher.rescan() }
+                }
+            }
         }
-        syncQueue.enqueue((providers ?? selected).intersection(selected))
+        syncQueue.enqueue(requested)
         scheduleRefresh(immediate: immediate)
     }
     private func scheduleRefresh(immediate: Bool) {
@@ -291,7 +335,8 @@ final class AITopicManager: ObservableObject {
         if pending != nil && !immediate { return }
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.refresh() }; pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (immediate ? 0 : 0.25), execute: work)
+        let delay: TimeInterval = immediate ? 0 : (visible ? 0.25 : 1.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
     private func refresh() {
         pending = nil
@@ -388,11 +433,15 @@ final class AITopicManager: ObservableObject {
                 if complete { self.syncQueue.complete(job.history) }
                 self.failedProviders.subtract(successes); self.failedProviders.formUnion(failures)
                 let wasIndexing = self.indexing, wasFailed = self.failed
-                self.indexing = !self.syncQueue.isEmpty && !self.locked({ self.suspended })
-                self.failed = !self.failedProviders.isEmpty; self.diskBytes = size; self.count = total
-                self.providerSummaries = summaries
+                let nextIndexing = !self.syncQueue.isEmpty && !self.locked({ self.suspended })
+                let nextFailed = !self.failedProviders.isEmpty
+                if self.indexing != nextIndexing { self.indexing = nextIndexing }
+                if self.failed != nextFailed { self.failed = nextFailed }
+                if self.diskBytes != size { self.diskBytes = size }
+                if self.count != total { self.count = total }
+                if !Self.summariesEqual(self.providerSummaries, summaries) { self.providerSummaries = summaries }
                 if dataChanged { self.onChange?() }
-                else if wasIndexing != self.indexing || wasFailed != self.failed { self.onStatusChange?() }
+                else if wasIndexing != nextIndexing || wasFailed != nextFailed { self.onStatusChange?() }
                 self.scheduleRefresh(immediate: true)
             }
         }
@@ -505,12 +554,26 @@ final class AITopicManager: ObservableObject {
                 } catch { summaries = [:] }
             }
             let total = summaries.values.reduce(0) { $0 + $1.count }
+            let size = ["", "-wal"].reduce(Int64(0)) { total, suffix in
+                total + ((try? FileManager.default.attributesOfItem(atPath: self.url.path + suffix)[.size] as? NSNumber)?.int64Value ?? 0)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.locked({ self.lifecycle == token }) else { return }
-                self.count = total
-                self.providerSummaries = summaries
+                if self.diskBytes != size { self.diskBytes = size }
+                if self.count != total { self.count = total }
+                if !Self.summariesEqual(self.providerSummaries, summaries) { self.providerSummaries = summaries }
             }
         }
+    }
+    private static func summariesEqual(
+        _ lhs: [AITopicProvider: (count: Int, latestModified: Double)],
+        _ rhs: [AITopicProvider: (count: Int, latestModified: Double)]
+    ) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (provider, lv) in lhs {
+            guard let rv = rhs[provider], lv.count == rv.count, lv.latestModified == rv.latestModified else { return false }
+        }
+        return true
     }
     func resolve(_ key: String, completion: @escaping (AITopic?) -> Void) {
         let (token, archived) = locked { (lifecycle, showArchived) }

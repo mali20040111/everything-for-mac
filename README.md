@@ -6,7 +6,7 @@
 *Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.1-2563eb?style=flat-square" alt="Release v1.0.1"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.2-2563eb?style=flat-square" alt="Release v1.0.2"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.1</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.2</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -70,7 +70,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 - **Supported Platforms**: **Claude Code** (CLI & Desktop), **Codex**, **WorkBuddy**, **Antigravity**, **DeepSeek Harness**, **Cursor**, and **OpenCode**.
 - **Two-Level Platform → Project Browsing**: Empty query in the AI Topics tab groups conversations by installed platform, and entering a platform neatly groups them by project folder via SQL `GROUP BY` (plus a `General` folder for unassigned chats) — single-click, double-click, `↵`, or `→` to drill in (`←` / `Esc` to step back); type immediately for instant scoped or cross-platform full-text search.
 - **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
-- **Resilient Local Sync**: Read-only SQLite/JSONL ingestion with B-tree PK range scans (Cursor), WAL-safe busy retry, UTF-8 fast-path Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
+- **Resilient Local Sync & Zero-CPU Controls**: Read-only SQLite/JSONL ingestion with B-tree PK range scans (Cursor), WAL-safe busy retry (`-shm` excluded to prevent self-triggering loops), optional **Real-time background sync** toggle + manual **Sync Now** button, UTF-8 fast-path Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
 
 <p align="center">
   <picture>
@@ -163,14 +163,14 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 | <kbd>Space</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look preview (supports multi-select & empty-field Space) |
 | <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy file(s) / Copy path(s) / Copy name(s) |
 | <kbd>⌘</kbd><kbd>⌫</kbd> | Move to Trash (supports Shift multi-select batch trash) |
-| <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> / <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> | Jump to filter tab / Clear search / Syntax reference |
+| <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> / <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> / <kbd>⌘</kbd><kbd>Q</kbd> | Jump to filter tab / Clear search / Syntax reference / Quit Everything |
 
 ---
 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Everything-v1.0.1-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
+1. Download **`Everything-v1.0.2-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"

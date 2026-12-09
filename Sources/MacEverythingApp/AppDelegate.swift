@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         externalDrives.start()
         appExtension?.start(chinese: L10n.chinese, showSettings: { [weak self] in self?.presentSettings() })
         panel.searchController.onSettings = { [weak self] in self?.showSettings() }
+        panel.searchController.onQuit = { [weak self] in self?.quit() }
         panel.searchController.onPreviewPaneToggle = { [weak self] in
             guard let self else { return }
             let visible = self.panel.searchController.previewPaneVisible
@@ -256,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if enabled { _ = self.ipcServer?.start() } else { self.ipcServer?.stop() }
                 self.settingsController?.model.refresh()
             }
+            model.onQuit = { [weak self] in self?.quit() }
             settingsController = SettingsWindowController(model: model, appExtension: appExtension, externalDrives: externalDrives)
         }
         settingsController?.present()

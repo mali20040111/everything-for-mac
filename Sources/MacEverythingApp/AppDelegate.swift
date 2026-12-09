@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Darwin
 import ServiceManagement
 import os
 import MacEverythingCore
@@ -30,6 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsController: SettingsWindowController?
     private var updateItem: NSMenuItem?, checkUpdateItem: NSMenuItem?, quitItem: NSMenuItem?
     private var secondaryInstance = false
+    private var explicitQuitRequested = false
+    private var relaunchAfterTerminate = false
     private var openItem: NSMenuItem?, hotKeyFailureItem: NSMenuItem?
     private var permissionTimer: Timer?
     private var welcomeController: WelcomeWindowController?
@@ -43,10 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LegacyAuthorizationCleanup.run()
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
             secondaryInstance = true
+            explicitQuitRequested = true
             DistributedNotificationCenter.default().postNotificationName(Self.showRequest, object: nil, userInfo: nil, deliverImmediately: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
             return
         }
+        // Keep the accessory app resident for global hotkey, FSEvents, and local MCP.
+        ProcessInfo.processInfo.disableAutomaticTermination("Everything stays resident for global hotkey, FSEvents, and local MCP")
+        ProcessInfo.processInfo.disableSuddenTermination()
         // Custom self-maintained builds do not auto-check official releases to prevent overwriting local changes.
         UpdateManager.shared.onChange = { [weak self] in self?.refreshUpdateMenu() }
         NSApp.setActivationPolicy(.accessory)
@@ -271,7 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         limitedItem?.isHidden = !limited
         rescanItem?.isEnabled = manager?.state == .ready && manager?.isRescanning == false
         mcpItem?.title = L10n.text(ipcServer?.isRunning == true ? "menu.mcpRunning" : "menu.mcpStopped")
-        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginItem?.state = LoginItemManager.isEnabled ? .on : .off
     }
     private func refreshExtensionMenu() {
         guard let menu = statusMenu, let settingsItem else { return }
@@ -327,18 +334,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func toggleLogin() {
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
+            try LoginItemManager.setEnabled(!LoginItemManager.isEnabled)
         } catch { NSSound.beep() }
-        loginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginItem?.state = LoginItemManager.isEnabled ? .on : .off
     }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() {
+        explicitQuitRequested = true
+        NSApp.terminate(nil)
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        UpdateManager.shared.preventsTermination ? .terminateCancel : .terminateNow
+        if UpdateManager.shared.preventsTermination { return .terminateCancel }
+        if !explicitQuitRequested && !secondaryInstance,
+           let event = NSAppleEventManager.shared().currentAppleEvent {
+            let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value ?? 0
+            let senderBundle = pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil
+            let senderPath = pid > 0 ? Self.processPath(pid: pid) : nil
+            if Self.shouldRelaunchAfterQuitEvent(explicitQuit: explicitQuitRequested,
+                                                 senderBundleID: senderBundle,
+                                                 senderPath: senderPath,
+                                                 bundlePath: Bundle.main.bundlePath) {
+                relaunchAfterTerminate = true
+            }
+        }
+        return .terminateNow
+    }
+    static func shouldRelaunchAfterQuitEvent(explicitQuit: Bool, senderBundleID: String?, senderPath: String?, bundlePath: String) -> Bool {
+        guard !explicitQuit, bundlePath.hasSuffix(".app") else { return false }
+        let bundle = (senderBundleID ?? "").lowercased()
+        let path = (senderPath ?? "").lowercased()
+        if bundle.contains("loginwindow") || path.contains("loginwindow") || path.hasSuffix("/osascript") { return false }
+        return bundle == "com.apple.systempreferences"
+            || bundle == "com.apple.settings.privacysecurity.extension"
+            || bundle.contains("privacysecurity")
+            || path.contains("securityprivacyextension")
+            || path.contains("system settings.app")
+            || path.hasSuffix("/tccd")
+    }
+    private static func processPath(pid: pid_t) -> String? {
+        var buf = [CChar](repeating: 0, count: 4096)
+        let len = Darwin.proc_pidpath(pid, &buf, UInt32(buf.count))
+        guard len > 0 else { return nil }
+        return String(cString: buf)
+    }
+    private static func scheduleDetachedRelaunch(bundlePath: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open -g \"$1\"", "_", bundlePath]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try? task.run()
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { appExtension?.handle(url) }
     }
-    func applicationWillTerminate(_ notification: Notification) { if !secondaryInstance { ipcServer?.stop(); topics.stop(); appExtension?.stop(); externalDrives.stop(); UpdateManager.shared.stop() }; settingsController?.model.stopRefreshing(); permissionTimer?.invalidate(); hotKey?.unregister(); manager?.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        if !secondaryInstance { ipcServer?.stop(); topics.stop(); appExtension?.stop(); externalDrives.stop(); UpdateManager.shared.stop() }
+        settingsController?.model.stopRefreshing(); permissionTimer?.invalidate(); hotKey?.unregister(); manager?.stop()
+        if relaunchAfterTerminate {
+            Self.scheduleDetachedRelaunch(bundlePath: Bundle.main.bundlePath)
+        }
+    }
     deinit { if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) } }
 }

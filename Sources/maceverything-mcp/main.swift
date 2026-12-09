@@ -5,22 +5,24 @@ import Darwin
 /// over an owner-only (0600) Unix Domain Socket.
 private let protocolVersion = "2025-03-26"
 private let serverName = "everything-mcp"
-private let serverVersion = "1.0.2"
+private let serverVersion = "1.0.3"
 
-private var socketPath: String {
+private var customSocketPath: String? {
     if let env = ProcessInfo.processInfo.environment["MACEVERYTHING_IPC_SOCKET"], !env.isEmpty {
         return env
     }
+    return nil
+}
+
+private var socketPath: String {
+    if let custom = customSocketPath { return custom }
     return FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Everything/ipc.sock").path
 }
 
-private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[String: Any], Error> {
+private func connectUnixSocket(path: String) -> Int32 {
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else {
-        return .failure(NSError(domain: "maceverything-mcp", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Failed to create Unix socket"]))
-    }
-    defer { Darwin.close(fd) }
+    guard fd >= 0 else { return -1 }
 
     var nosig: Int32 = 1
     _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
@@ -30,10 +32,11 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
 
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
-    let pathBytes = Array(socketPath.utf8)
+    let pathBytes = Array(path.utf8)
     let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
     guard pathBytes.count < maxLen else {
-        return .failure(NSError(domain: "maceverything-mcp", code: 1, userInfo: [NSLocalizedDescriptionKey: "Socket path too long"]))
+        Darwin.close(fd)
+        return -1
     }
     withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
         ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { dst in
@@ -41,7 +44,6 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
             dst[pathBytes.count] = 0
         }
     }
-
     let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + pathBytes.count + 1)
     let connected = withUnsafePointer(to: &addr) { ptr in
         ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -49,10 +51,56 @@ private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[Str
         }
     }
     guard connected == 0 else {
+        Darwin.close(fd)
+        return -1
+    }
+    return fd
+}
+
+private func locateEverythingApp() -> String? {
+    let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let candidate = exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    if candidate.pathExtension == "app", FileManager.default.fileExists(atPath: candidate.path) {
+        return candidate.path
+    }
+    let fallback = "/Applications/Everything.app"
+    return FileManager.default.fileExists(atPath: fallback) ? fallback : nil
+}
+
+private func tryAutoLaunchAndConnect(path: String) -> Int32 {
+    guard customSocketPath == nil else { return -1 }
+    if let prefs = UserDefaults(suiteName: "com.mali.maceverything"),
+       let enabled = prefs.object(forKey: "mcpServerEnabled") as? Bool, !enabled {
+        return -1
+    }
+    guard let appPath = locateEverythingApp() else { return -1 }
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    task.arguments = ["-g", "-a", appPath]
+    task.standardInput = FileHandle.nullDevice
+    task.standardOutput = FileHandle.nullDevice
+    task.standardError = FileHandle.nullDevice
+    guard (try? task.run()) != nil else { return -1 }
+    for _ in 0..<30 {
+        usleep(100_000)
+        let fd = connectUnixSocket(path: path)
+        if fd >= 0 { return fd }
+    }
+    return -1
+}
+
+private func sendIPC(method: String, params: [String: Any] = [:]) -> Result<[String: Any], Error> {
+    let path = socketPath
+    var fd = connectUnixSocket(path: path)
+    if fd < 0 {
+        fd = tryAutoLaunchAndConnect(path: path)
+    }
+    guard fd >= 0 else {
         return .failure(NSError(domain: "maceverything-mcp", code: Int(errno), userInfo: [
-            NSLocalizedDescriptionKey: "Cannot connect to Everything.app (\(socketPath)). Make sure Everything is running and Local MCP Service is enabled in Settings."
+            NSLocalizedDescriptionKey: "Cannot connect to Everything.app (\(path)). Make sure Everything is running and Local MCP Service is enabled in Settings."
         ]))
     }
+    defer { Darwin.close(fd) }
 
     let payload: [String: Any] = ["method": method, "params": params]
     guard var encoded = try? JSONSerialization.data(withJSONObject: payload) else {

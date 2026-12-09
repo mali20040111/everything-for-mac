@@ -69,7 +69,7 @@ final class SettingsModel: ObservableObject {
         self.languageDefaults = languageDefaults
         self.language = L10n.language
         self.update = snapshot ? UpdateManager(snapshot: true) : .shared
-        launchAtLogin = snapshot ? false : SMAppService.mainApp.status == .enabled
+        launchAtLogin = snapshot ? false : LoginItemManager.isEnabled
         showMenuBarItem = preferences.object(forKey: "showMenuBarItem") as? Bool ?? true
         if !snapshot { SettingsPreferences.register() }
         let defaults = UserDefaults.standard
@@ -112,7 +112,7 @@ final class SettingsModel: ObservableObject {
     func refresh() {
         let wasGranted = granted
         if !snapshot {
-            let nextLogin = SMAppService.mainApp.status == .enabled
+            let nextLogin = LoginItemManager.isEnabled
             if launchAtLogin != nextLogin { launchAtLogin = nextLogin }
         }
         let nextGranted = snapshot ? false : Permissions.hasFullDiskAccess()
@@ -175,11 +175,10 @@ final class SettingsModel: ObservableObject {
     }
     func setLogin(_ enabled: Bool) {
         do {
-            if enabled { try SMAppService.mainApp.register() }
-            else { try SMAppService.mainApp.unregister() }
+            try LoginItemManager.setEnabled(enabled)
             loginError = nil
         } catch { loginError = error.localizedDescription }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = LoginItemManager.isEnabled
         onContentChange?()
     }
     func setShowMenuBarItem(_ enabled: Bool) {

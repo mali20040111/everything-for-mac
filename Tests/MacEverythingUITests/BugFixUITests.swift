@@ -318,4 +318,69 @@ final class BugFixUITests: XCTestCase {
         quitBtn.performClick(nil)
         XCTAssertEqual(quitCount, 1)
     }
+
+    func testPrivacyQuitTriggersRelaunchButExplicitAndScriptQuitsDoNot() {
+        let app = "/Applications/Everything.app"
+        XCTAssertTrue(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: "com.apple.settings.PrivacySecurity.extension",
+            senderPath: "/System/Library/ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/MacOS/SecurityPrivacyExtension",
+            bundlePath: app
+        ))
+        XCTAssertTrue(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: "com.apple.systempreferences",
+            senderPath: "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+            bundlePath: app
+        ))
+        XCTAssertTrue(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: nil,
+            senderPath: "/System/Library/PrivateFrameworks/TCC.framework/Support/tccd",
+            bundlePath: app
+        ))
+        // Explicit user quit, osascript (install.sh), loginwindow (shutdown), and non-.app binaries must never relaunch.
+        XCTAssertFalse(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: true,
+            senderBundleID: "com.apple.systempreferences",
+            senderPath: nil,
+            bundlePath: app
+        ))
+        XCTAssertFalse(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: nil,
+            senderPath: "/usr/bin/osascript",
+            bundlePath: app
+        ))
+        XCTAssertFalse(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: "com.apple.loginwindow",
+            senderPath: "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
+            bundlePath: app
+        ))
+        XCTAssertFalse(AppDelegate.shouldRelaunchAfterQuitEvent(
+            explicitQuit: false,
+            senderBundleID: "com.apple.systempreferences",
+            senderPath: nil,
+            bundlePath: "/tmp/maceverything-debug"
+        ))
+    }
+
+    func testLoginItemManagerLaunchAgentPlistLifecycle() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingLoginAgent-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let plistURL = root.appendingPathComponent("com.mali.maceverything.plist")
+        try LoginItemManager.writeLaunchAgent(at: plistURL, appPath: "/Applications/Everything.app")
+        let data = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(plist["Label"] as? String, "com.mali.maceverything")
+        XCTAssertEqual(plist["RunAtLoad"] as? Bool, true)
+        XCTAssertEqual(plist["KeepAlive"] as? Bool, false)
+        XCTAssertEqual(plist["ProgramArguments"] as? [String], ["/usr/bin/open", "-g", "-a", "/Applications/Everything.app"])
+
+        try LoginItemManager.removeLaunchAgent(at: plistURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: plistURL.path))
+    }
 }

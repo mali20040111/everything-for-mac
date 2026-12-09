@@ -35,7 +35,7 @@ if pgrep -x MacEverything >/dev/null; then
     fi
 fi
 
-rm -rf "/Applications/Everything.app" "$HOME/Library/Application Support/Everything"
+rm -rf "/Applications/Everything.app" "$HOME/Library/Application Support/Everything" "$HOME/Library/LaunchAgents/com.mali.maceverything.plist"
 # Retain both opt-in evaluation anchors across a normal reinstall.
 PRO_EVALUATION_START="$(defaults read com.mali.maceverything proEvaluationStartedAt 2>/dev/null || true)"
 PRO_EVALUATION_SEEN="$(defaults read com.mali.maceverything proEvaluationLastSeenAt 2>/dev/null || true)"

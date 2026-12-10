@@ -6,7 +6,7 @@
 *Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.5-2563eb?style=flat-square" alt="Release v1.0.5"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.6-2563eb?style=flat-square" alt="Release v1.0.6"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.5</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.6</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -170,7 +170,7 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Everything-v1.0.5-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
+1. Download **`Everything-v1.0.6-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"

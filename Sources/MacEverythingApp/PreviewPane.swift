@@ -4,20 +4,112 @@ import QuickLookThumbnailing
 import ImageIO
 import MacEverythingCore
 
+private final class PreviewTextView: NSTextView {
+    var onEscape: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { onEscape?(); return }
+        super.keyDown(with: event)
+    }
+}
+
+private final class PreviewCopyButton: FlippedView {
+    var onPress: (() -> Void)?
+    private let iconView = NSImageView(frame: .zero)
+    private let label = Theme.label(11, .medium, .secondaryLabelColor)
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
+
+    private var labelWidth: CGFloat { ceil(label.fittingSize.width) }
+    var desiredWidth: CGFloat {
+        8 + 12 + 4 + labelWidth + 8
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        iconView.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10.5, weight: .medium))
+        iconView.contentTintColor = .secondaryLabelColor
+        label.stringValue = L10n.text("hint.copyPath")
+        toolTip = L10n.text("hint.copyPath") + " (⌥⌘C)"
+        addSubview(iconView)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func localize() {
+        label.stringValue = L10n.text("hint.copyPath")
+        toolTip = L10n.text("hint.copyPath") + " (⌥⌘C)"
+        needsLayout = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        addTrackingArea(tracking!)
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { onPress?() }
+    }
+
+    override func layout() {
+        super.layout()
+        iconView.frame = NSRect(x: 8, y: (bounds.height - 12) / 2, width: 12, height: 12)
+        let textW = max(0, min(labelWidth, bounds.width - 30))
+        label.frame = NSRect(x: 24, y: (bounds.height - 15) / 2, width: textW, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let alpha: CGFloat = pressed ? 0.14 : (hovered ? 0.09 : 0.05)
+        NSColor.labelColor.withAlphaComponent(alpha).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+    }
+}
+
 /// Hybrid right-hand preview pane supporting images, PDFs, code/Markdown/config text,
 /// folders, archives, Quick Look thumbnails, and AI conversation transcripts.
 final class PreviewPane: FlippedView {
+    var onCopyPath: ((String) -> Void)?
+    var onEscape: (() -> Void)?
+
     private let contentContainer = FlippedView(frame: .zero)
     private let imageView = NSImageView(frame: .zero)
     private let scrollView = NSScrollView(frame: .zero)
-    private let textView = NSTextView(frame: .zero)
+    private let textView = PreviewTextView(frame: .zero)
     private let emptyLabel = Theme.label(12, .regular, .tertiaryLabelColor)
     private let metaSeparator = SeparatorView()
     private let titleLabel = Theme.label(13, .semibold, .labelColor)
     private let subtitleLabel = Theme.label(11.5, .regular, .secondaryLabelColor)
     private let pathLabel = Theme.label(11, .regular, .tertiaryLabelColor)
+    private let copyPathButton = PreviewCopyButton(frame: .zero)
+
+    private var currentCopyablePath: String?
+
+    private final class CachedImagePreview {
+        let image: NSImage
+        let subtitlePrefix: String?
+        init(image: NSImage, subtitlePrefix: String?) {
+            self.image = image
+            self.subtitlePrefix = subtitlePrefix
+        }
+    }
 
     private let ioQueue = DispatchQueue(label: "com.mali.maceverything.preview", qos: .userInitiated)
+    private let imageCache: NSCache<NSString, CachedImagePreview> = {
+        let cache = NSCache<NSString, CachedImagePreview>()
+        cache.countLimit = 24
+        return cache
+    }()
     private let stateLock = NSLock()
     private var generation = 0
     private var activeThumbnailRequest: QLThumbnailGenerator.Request?
@@ -86,6 +178,7 @@ final class PreviewPane: FlippedView {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
+        textView.onEscape = { [weak self] in self?.onEscape?() }
 
         scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
@@ -98,17 +191,39 @@ final class PreviewPane: FlippedView {
         emptyLabel.alignment = .center
         emptyLabel.isHidden = true
 
+        titleLabel.lineBreakMode = .byTruncatingMiddle
+        subtitleLabel.lineBreakMode = .byTruncatingTail
         pathLabel.lineBreakMode = .byTruncatingMiddle
+        let pathClick = NSClickGestureRecognizer(target: self, action: #selector(handleCopyPathClick))
+        pathLabel.addGestureRecognizer(pathClick)
+
+        copyPathButton.isHidden = true
+        copyPathButton.onPress = { [weak self] in self?.handleCopyPathClick() }
 
         [imageView, scrollView, emptyLabel].forEach(contentContainer.addSubview)
-        [contentContainer, metaSeparator, titleLabel, subtitleLabel, pathLabel].forEach(addSubview)
+        [contentContainer, metaSeparator, titleLabel, subtitleLabel, pathLabel, copyPathButton].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func handleCopyPathClick() {
+        guard let path = currentCopyablePath, !path.isEmpty else { return }
+        onCopyPath?(path)
+    }
+
+    func localize() {
+        copyPathButton.localize()
+        reloadCurrent()
+        needsLayout = true
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
 
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height, px = Theme.pixel(self)
-        let metaHeight: CGFloat = 68
+        let metaHeight: CGFloat = 94
         let contentHeight = max(0, h - metaHeight - px)
         contentContainer.frame = NSRect(x: 0, y: 0, width: w, height: contentHeight)
         imageView.frame = NSRect(x: 16, y: 16, width: max(0, w - 32), height: max(0, contentHeight - 32))
@@ -123,9 +238,18 @@ final class PreviewPane: FlippedView {
         }
         emptyLabel.frame = NSRect(x: 16, y: max(0, (contentHeight - 20) / 2), width: max(0, w - 32), height: 20)
         metaSeparator.frame = NSRect(x: 0, y: contentHeight, width: w, height: px)
-        titleLabel.frame = NSRect(x: 14, y: contentHeight + px + 8, width: max(0, w - 28), height: 17)
-        subtitleLabel.frame = NSRect(x: 14, y: contentHeight + px + 27, width: max(0, w - 28), height: 15)
-        pathLabel.frame = NSRect(x: 14, y: contentHeight + px + 44, width: max(0, w - 28), height: 15)
+        let inset: CGFloat = 16
+        let innerW = max(0, w - inset * 2)
+        titleLabel.frame = NSRect(x: inset, y: contentHeight + px + 12, width: innerW, height: 18)
+        subtitleLabel.frame = NSRect(x: inset, y: contentHeight + px + 36, width: innerW, height: 16)
+        let rowY = contentHeight + px + 58
+        if !copyPathButton.isHidden {
+            let btnW = min(copyPathButton.desiredWidth, max(0, innerW * 0.45))
+            copyPathButton.frame = NSRect(x: w - inset - btnW, y: rowY, width: btnW, height: 22)
+            pathLabel.frame = NSRect(x: inset, y: rowY + 3, width: max(0, innerW - btnW - 10), height: 16)
+        } else {
+            pathLabel.frame = NSRect(x: inset, y: rowY + 3, width: innerW, height: 16)
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -142,10 +266,20 @@ final class PreviewPane: FlippedView {
     func clear() {
         pendingWork?.cancel(); pendingWork = nil
         _ = nextToken(); currentKey = nil; lastFileItem = nil; lastTopic = nil
+        currentCopyablePath = nil
+        copyPathButton.isHidden = true
         imageView.image = nil; imageView.isHidden = true
         textView.string = ""; scrollView.isHidden = true
         emptyLabel.stringValue = L10n.text("preview.empty"); emptyLabel.isHidden = false
-        titleLabel.stringValue = ""; subtitleLabel.stringValue = ""; pathLabel.stringValue = ""
+        titleLabel.stringValue = ""; titleLabel.toolTip = nil
+        subtitleLabel.stringValue = ""; pathLabel.stringValue = ""; pathLabel.toolTip = nil
+        needsLayout = true
+    }
+
+    /// Clears displayed content and purges cached preview bitmaps when the panel hides so idle RAM stays minimal.
+    func releaseMemory() {
+        clear()
+        imageCache.removeAllObjects()
     }
 
     func show(file item: ResultItem, immediate: Bool = false) {
@@ -157,10 +291,15 @@ final class PreviewPane: FlippedView {
         let token = nextToken()
 
         titleLabel.stringValue = item.name
+        titleLabel.toolTip = item.name
         let kindText = item.kind == 2 ? L10n.text("meta.app") : (item.flags & SiftFlag.dir != 0 && item.flags & SiftFlag.package == 0 ? L10n.text("meta.folder") : Presentation.sizeText(item.size))
         let dateText = Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
         subtitleLabel.stringValue = "\(kindText) · \(dateText)"
         pathLabel.stringValue = Presentation.abbreviate(path: item.parentPath, home: NSHomeDirectory())
+        pathLabel.toolTip = item.path
+        currentCopyablePath = item.path
+        copyPathButton.isHidden = false
+        needsLayout = true
 
         guard item.source.isOnline else {
             showMessage(L10n.text("source.unavailable", item.source.displayName))
@@ -184,9 +323,14 @@ final class PreviewPane: FlippedView {
         let token = nextToken()
 
         titleLabel.stringValue = item.title
+        titleLabel.toolTip = item.title
         let dateText = item.modified == Date.distantPast ? "" : Presentation.dateText(item.modified, now: Date(), calendar: .current, chinese: L10n.chinese)
         subtitleLabel.stringValue = dateText.isEmpty ? item.location : "\(item.location) · \(dateText)"
         pathLabel.stringValue = L10n.text("topicsTitle")
+        pathLabel.toolTip = nil
+        currentCopyablePath = nil
+        copyPathButton.isHidden = true
+        needsLayout = true
 
         let initialText = item.detail.isEmpty ? item.title : "\(item.title)\n\n\(item.detail)"
         showPlainText(initialText, monospaced: false)
@@ -195,6 +339,10 @@ final class PreviewPane: FlippedView {
             guard let self, self.isCurrent(token) else { return }
             if !project.isEmpty {
                 self.pathLabel.stringValue = Presentation.abbreviate(path: project, home: NSHomeDirectory())
+                self.pathLabel.toolTip = project
+                self.currentCopyablePath = project
+                self.copyPathButton.isHidden = false
+                self.needsLayout = true
             }
             guard !messages.isEmpty else { return }
             let combined = Self.formatTopicPreview(title: item.title, messages: messages)
@@ -239,11 +387,21 @@ final class PreviewPane: FlippedView {
         let isFolder = item.flags & SiftFlag.dir != 0 && item.flags & SiftFlag.package == 0
         let isDark = Theme.dark(self)
 
+        let cacheKey = "\(path)#\(item.size)#\(item.modified.timeIntervalSince1970)" as NSString
+        if let cached = imageCache.object(forKey: cacheKey) {
+            if let prefix = cached.subtitlePrefix {
+                subtitleLabel.stringValue = "\(prefix) · " + subtitleLabel.stringValue
+            }
+            showImage(cached.image)
+            return
+        }
+
         ioQueue.async { [weak self] in
             guard let self, self.isCurrent(token) else { return }
             guard FileManager.default.fileExists(atPath: path) else { self.deliver(token) { $0.showMessage(L10n.text("preview.missing")) }; return }
             if isFolder { let listing = Self.folderPreview(url); self.deliver(token) { $0.showAttributedText(listing) }; return }
             if Self.imageExtensions.contains(ext), let (image, dims) = Self.loadImage(url) {
+                self.imageCache.setObject(CachedImagePreview(image: image, subtitlePrefix: dims), forKey: cacheKey)
                 self.deliver(token) {
                     if let dims { $0.subtitleLabel.stringValue = "\(dims) · " + $0.subtitleLabel.stringValue }
                     $0.showImage(image)
@@ -253,8 +411,10 @@ final class PreviewPane: FlippedView {
             if ext == "pdf", let doc = PDFDocument(url: url), let page = doc.page(at: 0) {
                 guard self.isCurrent(token) else { return }
                 let thumb = page.thumbnail(of: NSSize(width: 720, height: 960), for: .cropBox), pages = doc.pageCount
+                let pagesText = L10n.text("preview.pages", String(pages))
+                self.imageCache.setObject(CachedImagePreview(image: thumb, subtitlePrefix: pagesText), forKey: cacheKey)
                 self.deliver(token) {
-                    $0.subtitleLabel.stringValue = L10n.text("preview.pages", String(pages)) + " · " + $0.subtitleLabel.stringValue
+                    $0.subtitleLabel.stringValue = pagesText + " · " + $0.subtitleLabel.stringValue
                     $0.showImage(thumb)
                 }
                 return
@@ -290,7 +450,7 @@ final class PreviewPane: FlippedView {
             guard let img = NSImage(contentsOf: url) else { return nil }
             return (img, nil)
         }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             guard let img = NSImage(contentsOf: url) else { return nil }
             return (img, nil)
         }
@@ -303,6 +463,7 @@ final class PreviewPane: FlippedView {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: 1024
         ]
         if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {

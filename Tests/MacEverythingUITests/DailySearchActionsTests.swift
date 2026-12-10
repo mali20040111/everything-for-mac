@@ -89,4 +89,47 @@ final class DailySearchActionsTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(action.action), to: action.target, from: action))
         XCTAssertEqual(controller.searchField.text, "path:\"\(folder.path)/\"")
     }
+
+    func testPreviewPaneMetadataSpacingCopyPathAndEscape() throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingPreviewUI-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("magnet_citeseer_underfitting_comparison.png")
+        try Data("fake".utf8).write(to: file)
+        let config = IndexConfig(rootPath: root.path, indexSystemDirs: true)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config, threads: 1).run()), config: config)
+        let controller = SearchViewController(snapshot: true)
+        let pb = NSPasteboard(name: NSPasteboard.Name("MacEverythingPreviewCopyTest-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        controller.pasteboard = pb
+        var hiddenCount = 0
+        controller.hidePanel = { hiddenCount += 1 }
+        try controller.prepareSnapshot(state: "results", query: "magnet_citeseer", options: .init(), store: store, selection: 0)
+        controller.setPreviewPaneVisible(true)
+        controller.view.frame = NSRect(x: 0, y: 0, width: 1080, height: 620)
+        controller.viewDidLayout()
+        let pane = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? PreviewPane }.first)
+        pane.layoutSubtreeIfNeeded()
+
+        // Verify comfortable vertical spacing between title, subtitle, and path rows.
+        let labels = pane.subviews.compactMap { $0 as? NSTextField }.sorted { $0.frame.minY < $1.frame.minY }
+        XCTAssertEqual(labels.count, 3)
+        XCTAssertGreaterThanOrEqual(labels[1].frame.minY - labels[0].frame.maxY, 5)
+        XCTAssertGreaterThanOrEqual(labels[2].frame.minY - labels[1].frame.maxY, 5)
+
+        // Verify FooterBar copy-path action copies full file path and no visible KeyHint label truncates.
+        controller.footer.layoutSubtreeIfNeeded()
+        for subview in controller.footer.subviews where !subview.isHidden {
+            for label in subview.subviews.compactMap({ $0 as? NSTextField }) where !label.stringValue.isEmpty {
+                XCTAssertGreaterThanOrEqual(label.frame.width, ceil(label.fittingSize.width), "Truncated footer label: \(label.stringValue)")
+            }
+        }
+        controller.footer.onCopyPath?()
+        XCTAssertEqual(pb.string(forType: .string), file.path)
+
+        // Verify PreviewPane Escape routes cleanly to panel hide (Scheme A).
+        pane.cancelOperation(nil)
+        XCTAssertEqual(hiddenCount, 1)
+    }
 }

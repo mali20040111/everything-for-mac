@@ -20,6 +20,10 @@ final class PanelSurface: FlippedView {
         addSubview(SurfaceTint(snapshot: snapshot))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func setBackdropActive(_ active: Bool) {
+        guard !snapshot else { return }
+        effect.state = active ? .active : .inactive
+    }
     override func layout() {
         super.layout(); effect.frame = bounds
         subviews.first(where: { $0 is SurfaceTint })?.frame = bounds
@@ -128,6 +132,7 @@ final class SearchPanel: NSPanel {
             }
             Theme.Motion.animate(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), using: Theme.Motion.reduced ? nil : Theme.Motion.panelIn)
         }
+        (contentView as? PanelSurface)?.setBackdropActive(true)
         orderFrontRegardless(); makeKey()
         searchController.panelWillShow(); searchController.searchField.focus(selectAll: true)
         fade = WindowFade(window: self, target: 1, duration: Theme.Motion.reduced ? Theme.Motion.reducedFade : Theme.Motion.panelInFade, curve: .easeOut)
@@ -145,12 +150,16 @@ final class SearchPanel: NSPanel {
         }
         fade = WindowFade(window: self, target: 0, duration: Theme.Motion.reduced ? Theme.Motion.reducedFade : Theme.Motion.panelOut, curve: .easeIn) { [weak self] in
             guard let self, self.hiding, self.animationGeneration == token else { return }
+            (self.contentView as? PanelSurface)?.setBackdropActive(false)
             self.orderOut(nil); self.searchController.quickLook.close(); self.hiding = false
         }
         fade?.start()
     }
     override func keyDown(with event: NSEvent) {
         if !searchController.handleKey(event) { super.keyDown(with: event) }
+    }
+    override func cancelOperation(_ sender: Any?) {
+        searchController.handleEscape()
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if !searchController.searchField.editor.hasMarkedText(), searchController.handleKey(event) { return true }

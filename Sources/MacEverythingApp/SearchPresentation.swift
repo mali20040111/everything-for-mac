@@ -8,6 +8,8 @@ final class SearchPresentation {
     let multiple: MultiSearchResult?
     private let startupSource: SearchSource?
     private var supplementedRows: [(source: SearchSource, id: UInt32)]?
+    private var supplementedScores: [String: [UInt32: Int32]] = [:]
+    private var hasExternalSupplements = false
     private var frecencyPrefix: [(source: SearchSource, id: UInt32, score: Int32)]?
     private var details: [String: [UInt32: SupplementaryHit]] = [:]
     private var additionalItems: [AdditionalSearchItem] = []
@@ -79,7 +81,9 @@ final class SearchPresentation {
 
     private func copyFiles() -> SearchPresentation {
         let result = single.map(SearchPresentation.init) ?? multiple.map(SearchPresentation.init) ?? SearchPresentation(query: query, options: searchOptions, additionalOnly: additionalOnly)
-        result.supplementedRows = supplementedRows; result.frecencyPrefix = frecencyPrefix; result.details = details
+        result.supplementedRows = supplementedRows; result.supplementedScores = supplementedScores
+        result.hasExternalSupplements = hasExternalSupplements
+        result.frecencyPrefix = frecencyPrefix; result.details = details
         result.prunedTotal = prunedTotal; result.prunedSortedCount = prunedSortedCount
         return result
     }
@@ -116,14 +120,28 @@ final class SearchPresentation {
                     bonus = boosts[path] ?? 0
                 }
                 if bonus > 0 { anyBoosted = true }
-                let base: Int32 = single.map { i < $0.scores.count ? $0.scores[i] : 0 }
-                    ?? multiple.map { i < $0.scores.count ? $0.scores[i] : 0 } ?? 0
+                let base: Int32
+                if supplementedRows != nil, let recorded = supplementedScores[row.source.id]?[row.id] {
+                    base = recorded
+                } else {
+                    base = single.map { i < $0.scores.count ? $0.scores[i] : 0 }
+                        ?? multiple.map { i < $0.scores.count ? $0.scores[i] : 0 } ?? 0
+                }
                 ranked.append((i, row.source, row.id, base &+ bonus))
             }
             guard anyBoosted else { return self }
             ranked.sort { $0.score == $1.score ? $0.ordinal < $1.ordinal : $0.score > $1.score }
             let copy = copyFiles()
-            copy.frecencyPrefix = ranked.map { ($0.source, $0.id, $0.score) }
+            if var merged = copy.supplementedRows {
+                for (pos, entry) in ranked.enumerated() where pos < merged.count {
+                    merged[pos] = (entry.source, entry.id)
+                    copy.supplementedScores[entry.source.id, default: [:]][entry.id] = entry.score
+                }
+                copy.supplementedRows = merged
+                copy.frecencyPrefix = nil
+            } else {
+                copy.frecencyPrefix = ranked.map { ($0.source, $0.id, $0.score) }
+            }
             return copy
         }
         return computeLocked(0)
@@ -178,7 +196,7 @@ final class SearchPresentation {
         func fileScore(_ i: Int) -> Int32 {
             if let supplementedRows {
                 let row = supplementedRows[i]
-                return supplementedScoreMap[row.source.id]?[row.id] ?? 0
+                return supplementedScores[row.source.id]?[row.id] ?? supplementedScoreMap[row.source.id]?[row.id] ?? 0
             }
             if let frecencyPrefix, i < frecencyPrefix.count { return frecencyPrefix[i].score }
             if let single { return i < single.scores.count ? single.scores[i] : 0 }
@@ -247,6 +265,111 @@ final class SearchPresentation {
         guard let row = row(index) else { return nil }; return details[row.source.id]?[row.id]
     }
 
+    /// Merges built-in scored app semantic hits directly into relevance/sort order.
+    func mergingAppHits(_ hits: [SupplementaryHit], options: SearchOptions) -> SearchPresentation {
+        guard !hits.isEmpty else { return self }
+        let captured = sources
+        let sourceVersions = Dictionary(uniqueKeysWithValues: zip(captured.map(\.id), storeVersions))
+        func mergeLocked(_ position: Int) -> SearchPresentation {
+            if position < captured.count { return captured[position].store.read { mergeLocked(position + 1) } }
+            let result = copyFiles()
+            var baseRows: [(source: SearchSource, id: UInt32)] = []
+            baseRows.reserveCapacity(fileCount)
+            var scoreMap = result.supplementedScores
+            for i in 0..<fileCount {
+                guard let r = fileRow(i) else { continue }
+                baseRows.append(r)
+                if options.sort == .relevance, scoreMap[r.source.id]?[r.id] == nil {
+                    let s: Int32
+                    if let frecencyPrefix, i < frecencyPrefix.count { s = frecencyPrefix[i].score }
+                    else if let single { s = i < single.scores.count ? single.scores[i] : 0 }
+                    else if let multiple { s = i < multiple.scores.count ? multiple.scores[i] : 0 }
+                    else { s = 0 }
+                    scoreMap[r.source.id, default: [:]][r.id] = s
+                }
+            }
+            var seen = Dictionary(grouping: baseRows, by: { $0.source.id }).mapValues { Set($0.map(\.id)) }
+            var extra: [(source: SearchSource, id: UInt32, score: Int32)] = []
+            var anyAccepted = false
+            for hit in hits {
+                if let version = hit.sourceVersion, sourceVersions[hit.sourceID] != version { continue }
+                guard let source = captured.first(where: { $0.id == hit.sourceID }),
+                      Int(hit.entryID) < source.store.count && source.store.isLive(hit.entryID) else { continue }
+                anyAccepted = true
+                result.details[source.id, default: [:]][hit.entryID] = hit
+                let hitScore = hit.relevance ?? 0
+                if seen[source.id, default: []].insert(hit.entryID).inserted {
+                    extra.append((source, hit.entryID, hitScore))
+                    if options.sort == .relevance {
+                        scoreMap[source.id, default: [:]][hit.entryID] = hitScore
+                    }
+                } else if options.sort == .relevance {
+                    let existing = scoreMap[source.id]?[hit.entryID] ?? 0
+                    if hitScore > existing {
+                        scoreMap[source.id, default: [:]][hit.entryID] = hitScore
+                    }
+                }
+            }
+            guard anyAccepted else { return self }
+
+            if options.sort == .relevance {
+                let window = baseRows.count <= 2000 ? baseRows.count : 300
+                struct RankedRow {
+                    let ordinal: Int
+                    let source: SearchSource
+                    let id: UInt32
+                    let score: Int32
+                    let mtime: UInt32
+                }
+                var top: [RankedRow] = []
+                top.reserveCapacity(window + extra.count)
+                for i in 0..<window {
+                    let r = baseRows[i]
+                    let s = scoreMap[r.source.id]?[r.id] ?? 0
+                    top.append(RankedRow(ordinal: i, source: r.source, id: r.id, score: s, mtime: r.source.store.mtime[Int(r.id)]))
+                }
+                for (offset, item) in extra.enumerated() {
+                    top.append(RankedRow(ordinal: window + offset, source: item.source, id: item.id, score: item.score, mtime: item.source.store.mtime[Int(item.id)]))
+                }
+                top.sort { a, b in
+                    if a.score != b.score { return a.score > b.score }
+                    if a.ordinal < window && b.ordinal < window { return a.ordinal < b.ordinal }
+                    if a.mtime != b.mtime { return a.mtime > b.mtime }
+                    return a.ordinal < b.ordinal
+                }
+                var merged: [(source: SearchSource, id: UInt32)] = []
+                merged.reserveCapacity(baseRows.count + extra.count)
+                for entry in top { merged.append((entry.source, entry.id)) }
+                if window < baseRows.count { merged.append(contentsOf: baseRows[window...]) }
+                result.supplementedRows = merged
+                result.supplementedScores = scoreMap
+                result.frecencyPrefix = nil
+            } else {
+                var merged = baseRows + extra.map { ($0.source, $0.id) }
+                func better(_ a: (source: SearchSource, id: UInt32), _ b: (source: SearchSource, id: UInt32)) -> Bool {
+                    switch options.sort {
+                    case .name:
+                        let x = a.source.store.nameBytes(a.id), y = b.source.store.nameBytes(b.id)
+                        let cmp = sift_name_compare(x.baseAddress, x.count, y.baseAddress, y.count)
+                        if cmp != 0 { return options.ascending ? cmp < 0 : cmp > 0 }
+                    case .size:
+                        let x = a.source.store.size(a.id), y = b.source.store.size(b.id)
+                        if x != y { return options.ascending ? x < y : x > y }
+                    case .modified, .relevance:
+                        let x = a.source.store.mtime[Int(a.id)], y = b.source.store.mtime[Int(b.id)]
+                        if x != y { return options.ascending ? x < y : x > y }
+                    }
+                    return a.source.id == b.source.id ? a.id < b.id : a.source.id < b.source.id
+                }
+                merged.sort(by: better)
+                result.supplementedRows = merged
+                result.frecencyPrefix = nil
+            }
+            return result
+        }
+        return mergeLocked(0)
+    }
+
     func supplement(_ hits: [SupplementaryHit], options: SearchOptions) -> SearchPresentation {
         let captured = sources
         let sourceVersions = Dictionary(uniqueKeysWithValues: zip(captured.map(\.id), storeVersions))
@@ -279,12 +402,12 @@ final class SearchPresentation {
             }
             extra.sort(by: better); rows.append(contentsOf: extra)
             if options.sort != .relevance { rows.sort(by: better) }
-            result.supplementedRows = rows; return result
+            result.supplementedRows = rows; result.hasExternalSupplements = true; return result
         }
         return mergeLocked(0)
     }
 
-    var hasSupplements: Bool { supplementedRows != nil }
+    var hasSupplements: Bool { hasExternalSupplements }
     func withoutSupplements() -> SearchPresentation {
         let base = single.map(SearchPresentation.init) ?? multiple.map(SearchPresentation.init) ?? SearchPresentation(query: query, options: searchOptions, additionalOnly: additionalOnly)
         return base.including(additionalItems, options: searchOptions ?? SearchOptions())
@@ -355,10 +478,25 @@ final class SearchPresentation {
         return true
     }
     func sameMetadata(as other: SearchPresentation) -> Bool {
-        guard !hasAdditional && !other.hasAdditional && details.isEmpty && other.details.isEmpty else { return false }
+        guard !hasAdditional && !other.hasAdditional else { return false }
+        guard sameDetails(as: other) else { return false }
         let a = sources, b = other.sources
         guard a.count == b.count else { return false }
         return zip(a, b).allSatisfy { $0.id == $1.id && $0.store === $1.store && $0.isOnline == $1.isOnline && $0.displayName == $1.displayName } && storeVersions == other.storeVersions
+    }
+    private func sameDetails(as other: SearchPresentation) -> Bool {
+        if details.isEmpty && other.details.isEmpty { return true }
+        guard details.count == other.details.count else { return false }
+        for (sourceID, map) in details {
+            guard let otherMap = other.details[sourceID], map.count == otherMap.count else { return false }
+            for (id, hit) in map {
+                guard let otherHit = otherMap[id],
+                      hit.thumbnail == otherHit.thumbnail,
+                      hit.detail == otherHit.detail,
+                      hit.highlights == otherHit.highlights else { return false }
+            }
+        }
+        return true
     }
     func matchesVersions(_ expected: [String: UInt64]) -> Bool {
         if single == nil && multiple == nil { return true }

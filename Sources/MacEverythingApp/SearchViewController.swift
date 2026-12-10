@@ -98,13 +98,15 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private let recentQueries: RecentQueries
     private let savedSearches: SavedSearches
     let frecency: FrecencyStore
+    let appAliases: AppAliasStore
+    let appSemanticIndex: AppSemanticIndex
     private let queue = DispatchQueue(label: "com.mali.maceverything.search", qos: .userInteractive)
     private let generation = SearchGeneration(), cache = SearchCache()
     private var lastBackgroundIndexing: Bool?
     private var timer: Timer?
     private var stateView: NSView?
     private var languageObserver: NSObjectProtocol?
-    private var menuTracking = false, dragging = false
+    private var menuTracking = false, dragging = false, presentingDialog = false
     private var trashing: Set<URL> = []
     private var selectionAnchor: (sourceID: String, store: IndexStore, id: UInt32, path: String)?
     var pasteboard: NSPasteboard = .general
@@ -213,7 +215,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func panelDidHide() {
         recordCurrentQuery()
         searchField.ghostSuffix = nil
-        previewPane?.clear()
+        previewPane?.releaseMemory()
         additionalSearchProvider?.visibilityChanged(false)
         updateProgressTimer()
     }
@@ -229,7 +231,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func sourcesChanged() {
         refreshAdditionalFilter()
         refreshProgress()
-        supplementaryProvider?.sourcesDidChange(searchSources)
+        let sources = searchSources
+        appSemanticIndex.update(sources: sources)
+        supplementaryProvider?.sourcesDidChange(sources)
         _ = generation.next(); results.cancelPendingRefresh(); results.cancelPress()
         if supplementaryProvider?.isEnabled != true, let result = results.result, result.hasSupplements {
             let base = result.withoutSupplements()
@@ -252,17 +256,24 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     var onSettings: (() -> Void)?
     var onQuit: (() -> Void)?
     var onPreviewPaneToggle: (() -> Void)?
-    init(snapshot: Bool, preferences: UserDefaults = .standard, frecency: FrecencyStore? = nil) {
+    init(snapshot: Bool, preferences: UserDefaults = .standard, frecency: FrecencyStore? = nil, appAliases: AppAliasStore? = nil, appSemanticIndex: AppSemanticIndex? = nil) {
         self.snapshot = snapshot
         self.preferences = preferences
         self.recentQueries = RecentQueries(defaults: preferences)
         self.savedSearches = SavedSearches(defaults: preferences)
         self.frecency = frecency ?? FrecencyStore(fileURL: snapshot ? nil : FrecencyStore.defaultURL)
+        let resolvedAliases = appAliases ?? AppAliasStore(fileURL: snapshot ? nil : AppAliasStore.defaultURL)
+        self.appAliases = resolvedAliases
+        self.appSemanticIndex = appSemanticIndex ?? AppSemanticIndex(aliasStore: resolvedAliases)
         self.previewPaneVisible = snapshot ? false : (preferences.object(forKey: "showPreviewPane") as? Bool ?? true)
         if !snapshot, let stored = preferences.object(forKey: Self.previewWidthRatioKey) as? Double, stored >= 0.15, stored <= 0.85 {
             self.previewWidthRatio = CGFloat(stored)
         }
         super.init(nibName: nil, bundle: nil)
+        self.appSemanticIndex.onChange = { [weak self] in
+            guard let self, self.isViewLoaded, self.view.window?.isVisible == true, !self.searchField.text.isEmpty else { return }
+            self.startSearch(preserveSelection: true)
+        }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func loadView() { view = PanelSurface(snapshot: snapshot) }
@@ -339,6 +350,12 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             guard let self, let panel = self.view.window as? SearchPanel, panel.isVisible, !panel.hiding else { return }
             panel.makeKey()
         }
+        footer.onOpen = { [weak self] in self?.openSelected() }
+        footer.onReveal = { [weak self] in self?.revealSelected() }
+        footer.onPreview = { [weak self] in self?.previewSelected() }
+        footer.onCopy = { [weak self] in self?.copyFiles() }
+        footer.onCopyPath = { [weak self] in self?.copyPaths() }
+        footer.onSyntax = { [weak self] in self?.toggleSyntax() }
         footer.onSettings = { [weak self] in self?.onSettings?() }
         footer.onQuit = { [weak self] in self?.onQuit?() }
         languageObserver = NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak self] _ in self?.localize() }
@@ -356,7 +373,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let busy = additionalPending || manager?.state == .loading || manager?.state == .scanning || manager?.isRescanning == true
         if panelVisible && busy {
             if timer == nil {
-                timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refreshProgress() }
+                let progressTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.refreshProgress() }
+                progressTimer.tolerance = 0.05
+                timer = progressTimer
             }
         } else if let activeTimer = timer {
             activeTimer.invalidate(); timer = nil
@@ -371,7 +390,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         filters.localize(); footer.localize(); empty.localize(); indexing.localize(); syntax.localize(); results.localize()
         topicFolderBar.localize()
         searchField.localize()
-        previewPane?.reloadCurrent()
+        previewPane?.localize()
         refreshAdditionalFilter()
         if let result = results.result { updateFooter(result) }
         else if stateView === indexing { footer.text = L10n.text("footer.indexing", Presentation.countText(indexing.count)) }
@@ -456,6 +475,17 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             pane = previewPane
         } else {
             pane = PreviewPane(frame: .zero)
+            pane.onCopyPath = { [weak self] path in
+                guard let self else { return }
+                if self.results.selectedItem != nil {
+                    self.copyPaths()
+                } else {
+                    self.pasteboard.clearContents()
+                    self.pasteboard.setString(path, forType: .string)
+                    self.footer.showToast(.copiedPath, value: path)
+                }
+            }
+            pane.onEscape = { [weak self] in self?.handleEscape() }
             view.addSubview(pane, positioned: .below, relativeTo: previewSeparator)
             previewPane = pane
             view.needsLayout = true
@@ -501,6 +531,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         refreshProgress()
         let currentQuery = Query.parse(searchField.text, store: manager?.store)
         let sources = searchSources
+        appSemanticIndex.update(sources: sources)
         if additionalSearchProvider?.isEnabled != true { additionalPending = false }
         if additionalSearchProvider?.isEnabled != true, let result = results.result, result.isCurrent(sources),
            (result.single != nil || result.multiple != nil || sources.isEmpty),
@@ -513,8 +544,11 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     func indexChanged() {
         refreshProgress()
-        supplementaryProvider?.sourcesDidChange(searchSources)
-        if view.window?.isVisible == true { refreshSearch() }
+        let sources = searchSources
+        let visible = view.window?.isVisible == true
+        if visible { appSemanticIndex.update(sources: sources) }
+        supplementaryProvider?.sourcesDidChange(sources)
+        if visible { refreshSearch() }
     }
     func managerStateChanged(_ state: IndexManager.State) {
         refreshProgress()
@@ -602,9 +636,11 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         }
         let anchor = refresh || preserveSelection ? selectionAnchor : nil
         let shouldApplyFrecency = !snapshot && !query.isEmpty && options.sort == .relevance && !sources.isEmpty
+        if !sources.isEmpty && !appSemanticIndex.isIndexed { appSemanticIndex.update(sources: sources) }
         queue.async { [weak self] in
             guard let self, self.generation.current(token) else { return }
             let frecencyBoosts = shouldApplyFrecency ? self.frecency.allBoosts() : [:]
+            let appHits = sources.isEmpty ? [] : self.appSemanticIndex.search(query, options: options, sources: sources)
             let found: SearchPresentation
             if sources.isEmpty { found = SearchPresentation(query: query, options: options, additionalOnly: additionalOnly) }
             else if sources.count == 1 && sources[0].id == "startup", let store {
@@ -612,7 +648,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 if previous?.single?.store !== store { self.cache.removeAll() }
                 guard let result = self.cache.lookup(query: query, options: options, store: store)
                     ?? Searcher.search(query, options: options, in: store, previous: previous?.single, isCancelled: { !self.generation.current(token) }), self.generation.current(token) else { return }
-                self.cache.insert(result); found = SearchPresentation(result).applyingFrecency(frecencyBoosts, options: options)
+                self.cache.insert(result)
+                let withApps = appHits.isEmpty ? SearchPresentation(result) : SearchPresentation(result).mergingAppHits(appHits, options: options)
+                found = withApps.applyingFrecency(frecencyBoosts, options: options)
             } else {
                 if previous?.single != nil { self.cache.removeAll() }
                 self.sourceCaches = self.sourceCaches.filter { key, _ in sources.contains { $0.id == key } }
@@ -624,7 +662,8 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                     }
                 }
                 guard let result = MultiSearcher.search(query, options: options, in: sources, previous: previous?.multiple, caches: self.sourceCaches, isCancelled: { !self.generation.current(token) }), self.generation.current(token) else { return }
-                found = SearchPresentation(result).applyingFrecency(frecencyBoosts, options: options)
+                let withApps = appHits.isEmpty ? SearchPresentation(result) : SearchPresentation(result).mergingAppHits(appHits, options: options)
+                found = withApps.applyingFrecency(frecencyBoosts, options: options)
             }
             let anchoredRow = anchor.flatMap { found.index(sourceID: $0.sourceID, store: $0.store, id: $0.id, path: $0.path) }
             let row = anchoredRow ?? 0
@@ -877,9 +916,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             if searchField.text.isEmpty && exitAdditionalFolder() { return true }
             return false
         case 53:
-            if quickLook.isVisible { quickLook.close() }
-            else if exitAdditionalFolder() { return true }
-            else { hidePanel?() }
+            handleEscape()
             return true
         case 51 where command: trashSelected(); return true
         default: break
@@ -963,6 +1000,12 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let saved = savedSearches.toggle(trimmed)
         searchField.hasRecentQueries = !recentQueries.entries.isEmpty || !savedSearches.entries.isEmpty
         footer.showToast(saved ? .savedQuery : .removedSavedQuery, value: trimmed)
+    }
+    func handleEscape() {
+        if syntaxVisible { toggleSyntax(false); return }
+        if quickLook.isVisible { quickLook.close(); return }
+        if exitAdditionalFolder() { return }
+        hidePanel?()
     }
     private func previewSelected() {
         if quickLook.isVisible { quickLook.close(); return }
@@ -1123,8 +1166,53 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             let item = NSMenuItem(title: L10n.text("ctx.searchInFolder"), action: #selector(searchInFolderAction(_:)), keyEquivalent: "")
             item.target = self; item.isEnabled = folder.source.isOnline && !folder.path.contains("\"")
             menu.insertItem(item, at: 2)
+        } else if count == 1, let app = items.first, app.kind == 2, app.source.isOnline {
+            let item = NSMenuItem(title: L10n.text("ctx.setAppAliases"), action: #selector(editAppAliasesAction(_:)), keyEquivalent: "")
+            item.target = self; item.representedObject = app.path
+            menu.insertItem(item, at: 2)
         }
         return menu
+    }
+    @objc private func editAppAliasesAction(_ sender: NSMenuItem) {
+        guard let item = results.selectedItem, item.kind == 2, item.source.isOnline else { return }
+        presentAppAliasEditor(appName: item.name, appPath: item.path)
+    }
+    func presentAppAliasEditor(appName: String, appPath: String) {
+        let displayName = appName.hasSuffix(".app") ? String(appName.dropLast(4)) : appName
+        let bundleID = AppAliasStore.bundleIdentifier(atAppPath: appPath)
+        let current = appAliases.aliases(bundleID: bundleID, path: appPath)
+
+        let alert = NSAlert()
+        alert.messageText = L10n.text("appAlias.dialogTitle", displayName)
+        alert.informativeText = L10n.text("appAlias.dialogHint")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: L10n.text("action.save"))
+        alert.addButton(withTitle: L10n.text("action.cancel"))
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = L10n.text("appAlias.placeholder")
+        field.stringValue = AppAliasStore.formatAliases(current)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+
+        presentingDialog = true
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            self.presentingDialog = false
+            if response == .alertFirstButtonReturn {
+                let parsed = AppAliasStore.parseAliases(field.stringValue)
+                self.appAliases.setAliases(parsed, bundleID: bundleID, appName: displayName, appPath: appPath)
+                self.appSemanticIndex.rebuildSync(sources: self.searchSources)
+                if !self.searchField.text.isEmpty { self.startSearch(preserveSelection: true) }
+            }
+            self.view.window?.makeKeyAndOrderFront(nil)
+            self.searchField.focus()
+        }
+        if let window = view.window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
     }
     @objc private func searchInFolderAction(_ sender: NSMenuItem) { searchInSelectedFolder() }
     private func searchInSelectedFolder() {
@@ -1195,7 +1283,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func menuWillOpen(_ menu: NSMenu) { menuTracking = true }
     func menuDidClose(_ menu: NSMenu) { menuTracking = false; hideIfInactive() }
     private func hideIfInactive() {
-        if view.window?.isKeyWindow == false && !quickLook.isVisible && !menuTracking && !dragging { hidePanel?() }
+        if view.window?.isKeyWindow == false && !quickLook.isVisible && !menuTracking && !dragging && !presentingDialog { hidePanel?() }
     }
     func windowDidResignKey(_ notification: Notification) {
         // Quick Look visibility settles after the key-window transition.

@@ -373,7 +373,9 @@ final class ExternalDriveCatalog: ObservableObject, ExternalDriveCatalogReading 
             return Row(record: record, status: status, count: count)
         }
         if rows.contains(where: { $0.status == .indexing }), progressTimer == nil {
-            progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publish() }
+            let t = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publish() }
+            t.tolerance = 0.1
+            progressTimer = t
         } else if !rows.contains(where: { $0.status == .indexing }) {
             progressTimer?.invalidate(); progressTimer = nil
         }

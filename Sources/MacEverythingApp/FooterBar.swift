@@ -4,21 +4,44 @@ import MacEverythingCore
 
 private final class KeyHint: FlippedView {
     var key: String { didSet { if key != oldValue { needsLayout = true; needsDisplay = true } } }
+    var onPress: (() -> Void)?
     private let label = Theme.label(11.5, .regular, .tertiaryLabelColor)
     private let keyFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-    private var capWidth: CGFloat { max(18, Theme.textWidth(key, font: keyFont) + 10) }
-    var desiredWidth: CGFloat { capWidth + 5 + Theme.textWidth(label.stringValue, font: label.font!) + 4 }
+    private var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
+    private var capWidth: CGFloat { max(18, ceil(Theme.textWidth(key, font: keyFont)) + 10) }
+    private var labelWidth: CGFloat { ceil(label.fittingSize.width) }
+    var desiredWidth: CGFloat { 4 + capWidth + 5 + labelWidth + 4 }
     func localize(_ text: String) { label.stringValue = text; needsLayout = true }
     init(_ key: String, _ text: String) {
         self.key = key; super.init(frame: .zero); label.stringValue = text; addSubview(label)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layout() { super.layout(); label.frame = NSRect(x: capWidth + 5, y: 1, width: desiredWidth - capWidth - 5, height: 16) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { if onPress != nil { hovered = true } }
+    override func mouseExited(with event: NSEvent) { hovered = false; pressed = false }
+    override func mouseDown(with event: NSEvent) { if onPress != nil { pressed = true } }
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { onPress?() }
+    }
+    override func layout() { super.layout(); label.frame = NSRect(x: 4 + capWidth + 5, y: 2, width: labelWidth, height: 16) }
     override func draw(_ dirtyRect: NSRect) {
+        if hovered || pressed {
+            NSColor.labelColor.withAlphaComponent(pressed ? 0.11 : 0.06).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: capWidth, height: 18), xRadius: 5, yRadius: 5).fill()
+        NSBezierPath(roundedRect: NSRect(x: 4, y: 1, width: capWidth, height: 18), xRadius: 5, yRadius: 5).fill()
         let size = (key as NSString).size(withAttributes: [.font: keyFont])
-        (key as NSString).draw(at: NSPoint(x: (capWidth - size.width) / 2, y: (18 - size.height) / 2), withAttributes: [.font: keyFont, .foregroundColor: NSColor.secondaryLabelColor])
+        (key as NSString).draw(at: NSPoint(x: 4 + (capWidth - size.width) / 2, y: 1 + (18 - size.height) / 2), withAttributes: [.font: keyFont, .foregroundColor: NSColor.secondaryLabelColor])
     }
 }
 
@@ -27,9 +50,21 @@ final class FooterBar: FlippedView {
     private var toastTimer: Timer?
     private var toastContent: (ToastKind, String)?
     private let status = Theme.label(11.5, .regular, .tertiaryLabelColor)
-    private let hints = [KeyHint("↩", L10n.text("hint.open")), KeyHint("⌘↩", L10n.text("hint.reveal")), KeyHint("⌘Y", L10n.text("hint.preview")), KeyHint("⌘C", L10n.text("hint.copy"))]
+    private let hints = [
+        KeyHint("↩", L10n.text("hint.open")),
+        KeyHint("⌘↩", L10n.text("hint.reveal")),
+        KeyHint("⌘Y", L10n.text("hint.preview")),
+        KeyHint("⌘C", L10n.text("hint.copy")),
+        KeyHint("⌥⌘C", L10n.text("hint.copyPath"))
+    ]
     private let settings = SettingsButton()
     private let quitButton = QuitButton()
+    var onOpen: (() -> Void)?
+    var onReveal: (() -> Void)?
+    var onPreview: (() -> Void)?
+    var onCopy: (() -> Void)?
+    var onCopyPath: (() -> Void)?
+    var onSyntax: (() -> Void)?
     var onSettings: (() -> Void)?
     var onQuit: (() -> Void)?
     private let syntax = KeyHint("⌘/", L10n.text("hint.syntax"))
@@ -45,6 +80,12 @@ final class FooterBar: FlippedView {
         status.wantsLayer = true; toast.wantsLayer = true; toast.alphaValue = 0
         toast.lineBreakMode = .byTruncatingMiddle
         addSubview(status); addSubview(toast); hints.forEach(addSubview); addSubview(syntax); addSubview(quitButton); addSubview(settings)
+        hints[0].onPress = { [weak self] in self?.onOpen?() }
+        hints[1].onPress = { [weak self] in self?.onReveal?() }
+        hints[2].onPress = { [weak self] in self?.onPreview?() }
+        hints[3].onPress = { [weak self] in self?.onCopy?() }
+        hints[4].onPress = { [weak self] in self?.onCopyPath?() }
+        syntax.onPress = { [weak self] in self?.onSyntax?() }
         settings.onPress = { [weak self] in self?.onSettings?() }
         quitButton.onPress = { [weak self] in self?.onQuit?() }
         actionable = false
@@ -70,7 +111,9 @@ final class FooterBar: FlippedView {
     }
     func localize() {
         updatePreviewKey()
-        for (hint, key) in zip(hints, ["open", "reveal", "preview", "copy"]) { hint.localize(L10n.text("hint." + (key == "copy" && !fileActions ? "copyResult" : key))) }
+        for (hint, key) in zip(hints, ["open", "reveal", "preview", "copy", "copyPath"]) {
+            hint.localize(L10n.text("hint." + (key == "copy" && !fileActions ? "copyResult" : key)))
+        }
         syntax.localize(L10n.text("hint.syntax")); settings.localize(); quitButton.localize()
         if let (kind, value) = toastContent { toast.stringValue = Presentation.toastText(kind, value: value, chinese: L10n.chinese) }
         needsLayout = true
@@ -78,14 +121,27 @@ final class FooterBar: FlippedView {
     deinit { toastTimer?.invalidate() }
     override func layout() {
         super.layout()
-        let activeHints = fileActions ? hints : [hints[0], hints[3]]
-        let visibleHints = actionable && !warning ? activeHints + [syntax] : [syntax]
-        hints.forEach { $0.isHidden = !actionable || warning || !activeHints.contains($0) }
         settings.frame = NSRect(x: bounds.width - 18 - settings.desiredWidth, y: 4, width: settings.desiredWidth, height: 26)
         quitButton.frame = NSRect(x: settings.frame.minX - 6 - quitButton.desiredWidth, y: 4, width: quitButton.desiredWidth, height: 26)
-        var x = quitButton.frame.minX - 12 - visibleHints.reduce(0) { $0 + $1.desiredWidth } - CGFloat(visibleHints.count - 1) * 10
-        status.frame = NSRect(x: 22, y: 9, width: max(0, x - 38), height: 16)
+        let gap: CGFloat = 6
+        let minStatusWidth: CGFloat = 140
+        let budget = max(0, quitButton.frame.minX - 10 - (22 + minStatusWidth + 14))
+        let candidateActionHints = fileActions ? hints : [hints[0], hints[3]]
+        var chosen: [KeyHint] = actionable && !warning ? candidateActionHints + [syntax] : [syntax]
+        func totalWidth(_ list: [KeyHint]) -> CGFloat {
+            guard !list.isEmpty else { return 0 }
+            return list.reduce(0) { $0 + $1.desiredWidth } + CGFloat(list.count - 1) * gap
+        }
+        // On narrow widths (e.g. preview pane hidden), progressively drop lower-priority hints to protect status text.
+        let dropOrder = [hints[2], hints[1], hints[3], hints[4], hints[0]]
+        for drop in dropOrder where totalWidth(chosen) > budget {
+            chosen.removeAll { $0 === drop }
+        }
+        for hint in hints { hint.isHidden = !chosen.contains(where: { $0 === hint }) }
+        syntax.isHidden = !chosen.contains(where: { $0 === syntax })
+        var x = quitButton.frame.minX - 10 - totalWidth(chosen)
+        status.frame = NSRect(x: 22, y: 9, width: max(0, x - 34), height: 16)
         toast.frame = status.frame
-        for hint in visibleHints { hint.frame = NSRect(x: x, y: 8, width: hint.desiredWidth, height: 18); x += hint.desiredWidth + 10 }
+        for hint in chosen { hint.frame = NSRect(x: x, y: 7, width: hint.desiredWidth, height: 20); x += hint.desiredWidth + gap }
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import ServiceManagement
 import Carbon
+import UniformTypeIdentifiers
 import MacEverythingCore
 
 final class SettingsModel: ObservableObject {
@@ -10,7 +11,9 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var showMenuBarItem: Bool
     let topics: AITopicManager
     let update: UpdateManager
+    let appAliases: AppAliasStore
     private var languageObserver: NSObjectProtocol?
+    private var aliasObserver: NSObjectProtocol?
     private let languageDefaults: UserDefaults
     private var coverageExplanation: CoverageExplanation?
     private let snapshot: Bool
@@ -23,6 +26,7 @@ final class SettingsModel: ObservableObject {
     @Published var excludedExtensionsText: String
     @Published var pinyinEnabled: Bool
     @Published var excludedPaths: [String]
+    @Published var appAliasEntries: [AppAliasEntry] = []
     @Published var keyCode: UInt32
     @Published var modifiers: UInt32
     @Published var indexDependencyDirs: Bool
@@ -62,8 +66,9 @@ final class SettingsModel: ObservableObject {
     private var keyMonitor: Any?
     private var timer: Timer?
 
-    init(snapshotStore: IndexStore? = nil, snapshot: Bool = false, languageDefaults: UserDefaults = .standard, preferences: UserDefaults = .standard, topics: AITopicManager? = nil) {
+    init(snapshotStore: IndexStore? = nil, snapshot: Bool = false, languageDefaults: UserDefaults = .standard, preferences: UserDefaults = .standard, topics: AITopicManager? = nil, appAliases: AppAliasStore? = nil) {
         self.topics = topics ?? AITopicManager(defaults: preferences)
+        self.appAliases = appAliases ?? AppAliasStore(fileURL: snapshot ? nil : AppAliasStore.defaultURL)
         self.snapshot = snapshot
         self.preferences = preferences
         self.languageDefaults = languageDefaults
@@ -89,6 +94,12 @@ final class SettingsModel: ObservableObject {
         keyCode = snapshot ? Shortcut.defaultKeyCode : UInt32(clamping: defaults.integer(forKey: "hotKeyCode"))
         modifiers = snapshot ? Shortcut.defaultModifiers : UInt32(clamping: defaults.integer(forKey: "hotKeyModifiers"))
         self.snapshotStore = snapshotStore
+        self.appAliasEntries = snapshot ? [] : self.appAliases.allEntries()
+        aliasObserver = NotificationCenter.default.addObserver(forName: AppAliasStore.changed, object: self.appAliases, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.appAliasEntries = self.appAliases.allEntries()
+            self.onContentChange?()
+        }
         languageObserver = NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.language = L10n.language
@@ -106,7 +117,9 @@ final class SettingsModel: ObservableObject {
     }
     func startRefreshing() {
         refresh(); timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        let t = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        t.tolerance = 0.5
+        timer = t
     }
     func stopRefreshing() { timer?.invalidate(); timer = nil; cancelRecording() }
     func refresh() {
@@ -255,6 +268,56 @@ final class SettingsModel: ObservableObject {
         excludedPaths = paths; UserDefaults.standard.set(paths, forKey: "userExcludedPaths")
         onConfigChange?(); onContentChange?()
     }
+    func addAppAlias(in window: NSWindow?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            let appName = url.deletingPathExtension().lastPathComponent
+            self.editAppAlias(appName: appName, appPath: url.path, in: window)
+        }
+    }
+    func editAppAlias(_ entry: AppAliasEntry, in window: NSWindow?) {
+        editAppAlias(appName: entry.appName, appPath: entry.appPath, in: window)
+    }
+    func editAppAlias(appName: String, appPath: String, in window: NSWindow?) {
+        let displayName = appName.hasSuffix(".app") ? String(appName.dropLast(4)) : appName
+        let bundleID = AppAliasStore.bundleIdentifier(atAppPath: appPath)
+        let current = appAliases.aliases(bundleID: bundleID, path: appPath)
+
+        let alert = NSAlert()
+        alert.messageText = L10n.text("appAlias.dialogTitle", displayName)
+        alert.informativeText = L10n.text("appAlias.dialogHint")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: L10n.text("action.save"))
+        alert.addButton(withTitle: L10n.text("action.cancel"))
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = L10n.text("appAlias.placeholder")
+        field.stringValue = AppAliasStore.formatAliases(current)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            let parsed = AppAliasStore.parseAliases(field.stringValue)
+            self.appAliases.setAliases(parsed, bundleID: bundleID, appName: displayName, appPath: appPath)
+        }
+        if let window {
+            alert.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(alert.runModal())
+        }
+    }
+    func removeAppAlias(_ entry: AppAliasEntry) {
+        appAliases.removeEntry(key: entry.key)
+    }
     func rebuild() {
         let grantedNow = snapshot ? granted : Permissions.hasFullDiskAccess()
         granted = grantedNow
@@ -301,6 +364,7 @@ final class SettingsModel: ObservableObject {
     deinit {
         timer?.invalidate()
         if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) }
+        if let aliasObserver { NotificationCenter.default.removeObserver(aliasObserver) }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 }
@@ -398,6 +462,34 @@ private struct SettingsForm: View {
                     hint(L10n.text("settings.previewPaneHint"))
                 }
             }
+            Section {
+                if model.appAliasEntries.isEmpty {
+                    Text(L10n.text("appAlias.empty")).foregroundStyle(.secondary)
+                }
+                ForEach(model.appAliasEntries) { entry in
+                    HStack(spacing: 8) {
+                        Image(nsImage: appIcon(for: entry.appPath))
+                            .resizable()
+                            .frame(width: 20, height: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.appName).lineLimit(1)
+                            Text(AppAliasStore.formatAliases(entry.aliases))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        Spacer()
+                        Button(L10n.text("appAlias.edit")) { model.editAppAlias(entry, in: window()) }
+                            .buttonStyle(.borderless)
+                        Button { model.removeAppAlias(entry) } label: { Image(systemName: "minus.circle.fill") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+                    }
+                }
+                Button(L10n.text("appAlias.add")) { model.addAppAlias(in: window()) }
+            } header: { Text(L10n.text("appAlias.section")) }
+              footer: { hint(L10n.text("appAlias.hint")) }
             Section(L10n.text("mcp.section")) {
                 MCPSettingsView(model: model)
             }
@@ -514,6 +606,12 @@ private struct SettingsForm: View {
         }
     }
     private func hint(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    private func appIcon(for path: String) -> NSImage {
+        if !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+            return NSWorkspace.shared.icon(forFile: path)
+        }
+        return NSWorkspace.shared.icon(for: .applicationBundle)
+    }
 }
 
 private struct ShortcutRecorder: NSViewRepresentable {

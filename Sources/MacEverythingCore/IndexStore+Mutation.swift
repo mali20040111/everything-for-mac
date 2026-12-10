@@ -131,6 +131,7 @@ extension IndexStore {
         parent[n] = p; depth[n] = UInt8(min(Int(depth[pi]) + 1, 255))
         flags[n] = Classifier.flags(name: name, type: attrs.type, bsdFlags: attrs.bsdFlags, inherited: inherited)
         kind[n] = Classifier.kind(name: name, flags: flags[n])
+        if kind[n] == 2 { appVersion &+= 1 }
         sizeC[n] = attrs.type == 1 ? 0 : Self.encodeSize(attrs.size); mtime[n] = UInt32(clamping: attrs.mtime)
         nameOff[n] = UInt32(namesLen)
         if !name.isEmpty { names.advanced(by: namesLen).update(from: name.baseAddress!, count: name.count) }
@@ -165,19 +166,25 @@ extension IndexStore {
             names.advanced(by: Int(nameOff[n])).update(from: name.baseAddress!, count: name.count)
         }
         sizeC[n] = attrs.type == 1 ? 0 : Self.encodeSize(attrs.size); mtime[n] = UInt32(clamping: attrs.mtime)
+        let oldKind = kind[n]
         let inherited = inheritedFlags(forParent: parent[n])
         flags[n] = Classifier.flags(name: name, type: attrs.type, bsdFlags: attrs.bsdFlags, inherited: inherited)
         kind[n] = Classifier.kind(name: name, flags: flags[n])
+        if oldKind == 2 || kind[n] == 2 { appVersion &+= 1 }
         return i
     }
     @discardableResult public func remove(_ i: UInt32) -> Bool {
         let n = Int(i), dir = flags[n] & SiftFlag.dir != 0
-        if isLive(i) { flags[n] |= SiftFlag.deleted; liveCount -= 1; deletedCount += 1 }
+        if isLive(i) {
+            if kind[n] == 2 { appVersion &+= 1 }
+            flags[n] |= SiftFlag.deleted; liveCount -= 1; deletedCount += 1
+        }
         return dir
     }
     public func sweep() {
         var removed: UInt32 = 0
         sift_sweep(flags, parent, count, &removed)
+        if removed > 0 { appVersion &+= 1 }
         liveCount -= Int(removed); deletedCount += removed
     }
     public var needsCompaction: Bool { Int(deletedCount) > max(100_000, count / 4) }

@@ -11,13 +11,14 @@ public struct SupplementaryHit {
     public var detail: String { decoration().text }
     public var highlights: [NSRange] { decoration().highlights }
     public let thumbnail: Bool
-    public init(sourceID: String, entryID: UInt32, detail: String, highlights: [NSRange] = [], thumbnail: Bool = false, sourceVersion: UInt64? = nil) {
+    public let relevance: Int32?
+    public init(sourceID: String, entryID: UInt32, detail: String, highlights: [NSRange] = [], thumbnail: Bool = false, sourceVersion: UInt64? = nil, relevance: Int32? = nil) {
         self.sourceVersion = sourceVersion
-        self.sourceID = sourceID; self.entryID = entryID; self.decoration = { (detail, highlights) }; self.thumbnail = thumbnail
+        self.sourceID = sourceID; self.entryID = entryID; self.decoration = { (detail, highlights) }; self.thumbnail = thumbnail; self.relevance = relevance
     }
-    public init(sourceID: String, entryID: UInt32, thumbnail: Bool = false, sourceVersion: UInt64? = nil, presentation: @escaping () -> (text: String, highlights: [NSRange])) {
+    public init(sourceID: String, entryID: UInt32, thumbnail: Bool = false, sourceVersion: UInt64? = nil, relevance: Int32? = nil, presentation: @escaping () -> (text: String, highlights: [NSRange])) {
         self.sourceVersion = sourceVersion
-        self.sourceID = sourceID; self.entryID = entryID; self.thumbnail = thumbnail; decoration = presentation
+        self.sourceID = sourceID; self.entryID = entryID; self.thumbnail = thumbnail; self.relevance = relevance; decoration = presentation
     }
 }
 public protocol SupplementarySearchProvider: AnyObject {

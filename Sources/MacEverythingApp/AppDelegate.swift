@@ -108,13 +108,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller.model.onStart = { [weak self] in self?.finishWelcome() }
             controller.model.onSettings = { [weak self] in self?.showSettings() }
             controller.present()
-            permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            let pTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 let granted = Permissions.hasFullDiskAccess()
                 self.welcomeController?.model.granted = granted
                 if granted { self.welcomeController?.model.waiting = false }
                 if let limited = self.welcomeState?.permissionDetected(granted) { self.startIndex(limited: limited) }
             }
+            pTimer.tolerance = 0.5
+            permissionTimer = pTimer
         }
         if let limited = indexRequest { startIndex(limited: limited) }
         if let failure = SystemUpdateFiles().cleanupAfterLaunch(application: Bundle.main.bundleURL, current: UpdateManager.current) {
@@ -242,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.hide(source: .settings)
         NSApp.activate(ignoringOtherApps: true)
         if settingsController == nil {
-            let model = SettingsModel(topics: topics); model.manager = manager
+            let model = SettingsModel(topics: topics, appAliases: panel.searchController.appAliases); model.manager = manager
             model.suspendHotKey = { [weak self] in self?.hotKey?.unregister(); self?.hotKey = nil }
             model.registerHotKey = { [weak self] code, mask in self?.registerHotKey(keyCode: code, modifiers: mask) ?? false }
             model.onConfigChange = { [weak self] in

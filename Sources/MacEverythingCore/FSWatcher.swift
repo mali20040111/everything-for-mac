@@ -42,7 +42,7 @@ public final class FSWatcher {
     private let context: WatchContext, queue: DispatchQueue, latency: TimeInterval
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
-    public init(paths: [String], sinceWhen: UInt64, latency: TimeInterval = 0.15, device: dev_t? = nil, queue: DispatchQueue,
+    public init(paths: [String], sinceWhen: UInt64, latency: TimeInterval = 0.35, device: dev_t? = nil, queue: DispatchQueue,
                 handler: @escaping ([FSChange], Bool) -> Void) {
         self.device = device
         context = WatchContext(roots: paths, since: sinceWhen, deviceRoot: device == nil ? nil : paths.first, handler: handler); self.queue = queue; self.latency = latency
@@ -56,7 +56,7 @@ public final class FSWatcher {
         }, release: { pointer in
             if let pointer { Unmanaged<WatchContext>.fromOpaque(pointer).release() }
         }, copyDescription: nil)
-        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes)
+        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
         let callback: FSEventStreamCallback = { _, info, n, paths, flags, ids in
             guard let info else { return }
             Unmanaged<WatchContext>.fromOpaque(info).takeUnretainedValue().receive(count: n, paths: paths, flags: flags, ids: ids)

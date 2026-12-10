@@ -419,7 +419,7 @@ public final class IndexManager {
     private func startTimer() {
         if timer != nil { return }
         let timer = DispatchSource.makeTimerSource(queue: eventQueue)
-        timer.schedule(deadline: .now()+1800, repeating: 1800)
+        timer.schedule(deadline: .now() + 1800, repeating: 1800, leeway: .seconds(120))
         timer.setEventHandler { [weak self] in self?.saveQueue.async { [weak self] in self?.saveChanged() } }
         self.timer = timer; timer.resume()
     }

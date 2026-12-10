@@ -80,11 +80,17 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private var previewPane: PreviewPane?
     let footer = FooterBar(frame: .zero)
     let quickLook = QuickLook()
-    private let topLine = SeparatorView(), bottomLine = SeparatorView(), previewSeparator = SeparatorView()
+    private let topLine = SeparatorView(), bottomLine = SeparatorView()
+    let previewSeparator = PreviewDividerView(frame: .zero)
     private let empty = StateView(.empty), indexing = StateView(.indexing)
     let syntax = SyntaxReference(frame: .zero)
     private(set) var syntaxVisible = false
     private(set) var previewPaneVisible: Bool
+    private static let previewWidthRatioKey = "previewPaneWidthRatio"
+    private static let defaultPreviewWidthRatio: CGFloat = 0.38
+    private static let minListWidth: CGFloat = 280
+    private static let minPreviewWidth: CGFloat = 220
+    private var previewWidthRatio: CGFloat?
     private var diagnostics: [QueryDiagnostic] = []
     private var snapshotNoAccess = false
     private let snapshot: Bool
@@ -253,6 +259,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         self.savedSearches = SavedSearches(defaults: preferences)
         self.frecency = frecency ?? FrecencyStore(fileURL: snapshot ? nil : FrecencyStore.defaultURL)
         self.previewPaneVisible = snapshot ? false : (preferences.object(forKey: "showPreviewPane") as? Bool ?? true)
+        if !snapshot, let stored = preferences.object(forKey: Self.previewWidthRatioKey) as? Double, stored >= 0.15, stored <= 0.85 {
+            self.previewWidthRatio = CGFloat(stored)
+        }
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -271,6 +280,9 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         }
         syntax.isHidden = true
         previewSeparator.isHidden = !previewPaneVisible
+        previewSeparator.onDrag = { [weak self] dividerX in self?.resizePreviewSplit(toDividerX: dividerX) }
+        previewSeparator.onDragEnd = { [weak self] in self?.persistPreviewSplitRatio() }
+        previewSeparator.onDoubleClick = { [weak self] in self?.resetPreviewSplit() }
         syntax.onExample = { [weak self] example in
             guard let self else { return }; self.setBrowsing(false); self.searchField.text = example; self.toggleSyntax(false); self.searchField.focus(); self.updateGhostSuggestion(); self.startSearch()
         }
@@ -385,16 +397,49 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         previewPane?.isHidden = !showPreview
         previewSeparator.isHidden = !showPreview
         if showPreview {
-            let previewWidth = min(400, max(260, floor(w * 0.38)))
-            let listWidth = max(240, w - previewWidth - px)
+            let previewWidth = Self.clampedPreviewWidth(totalWidth: w, pixel: px, customRatio: previewWidthRatio)
+            let listWidth = max(Self.minListWidth, w - previewWidth - px)
+            let actualPreviewWidth = max(0, w - listWidth - px)
             results.frame = NSRect(x: 0, y: top, width: listWidth, height: region.height)
-            previewSeparator.frame = NSRect(x: listWidth, y: top, width: px, height: region.height)
-            previewPane?.frame = NSRect(x: listWidth + px, y: top, width: w - listWidth - px, height: region.height)
+            let hitW = PreviewDividerView.hitWidth
+            previewSeparator.frame = NSRect(x: floor(listWidth - hitW / 2), y: top, width: hitW, height: region.height)
+            previewPane?.frame = NSRect(x: listWidth + px, y: top, width: actualPreviewWidth, height: region.height)
         } else {
             results.frame = region
         }
         bottomLine.frame = NSRect(x: 0, y: h - 34 - px, width: w, height: px)
         footer.frame = NSRect(x: 0, y: h - 34, width: w, height: 34)
+    }
+    static func clampedPreviewWidth(totalWidth: CGFloat, pixel: CGFloat, customRatio: CGFloat?) -> CGFloat {
+        let maxPreview = max(minPreviewWidth, totalWidth - minListWidth - pixel)
+        let desired: CGFloat
+        if let ratio = customRatio {
+            desired = (totalWidth * ratio).rounded()
+        } else {
+            desired = min(400, max(260, floor(totalWidth * defaultPreviewWidthRatio)))
+        }
+        return min(maxPreview, max(minPreviewWidth, desired))
+    }
+    func resizePreviewSplit(toDividerX dividerX: CGFloat) {
+        let w = view.bounds.width
+        guard w > 0 else { return }
+        let px = Theme.pixel(view)
+        let desiredPreview = w - dividerX - px
+        let maxPreview = max(Self.minPreviewWidth, w - Self.minListWidth - px)
+        let clamped = min(maxPreview, max(Self.minPreviewWidth, desiredPreview.rounded()))
+        previewWidthRatio = clamped / w
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+    }
+    func persistPreviewSplitRatio() {
+        guard !snapshot, let ratio = previewWidthRatio else { return }
+        preferences.set(Double(ratio), forKey: Self.previewWidthRatioKey)
+    }
+    func resetPreviewSplit() {
+        previewWidthRatio = nil
+        if !snapshot { preferences.removeObject(forKey: Self.previewWidthRatioKey) }
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
     }
     func setPreviewPaneVisible(_ visible: Bool) {
         guard previewPaneVisible != visible else { return }
@@ -412,7 +457,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             pane = previewPane
         } else {
             pane = PreviewPane(frame: .zero)
-            view.addSubview(pane, positioned: .above, relativeTo: results)
+            view.addSubview(pane, positioned: .below, relativeTo: previewSeparator)
             previewPane = pane
             view.needsLayout = true
         }

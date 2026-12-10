@@ -6,7 +6,7 @@
 *Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.3-2563eb?style=flat-square" alt="Release v1.0.3"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.4-2563eb?style=flat-square" alt="Release v1.0.4"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.3</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.4</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -61,7 +61,7 @@ Instead of relying on Spotlight, it scans your disks directly with `getattrlistb
 - **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (New → Old / Old → New)`, or `Size (Large → Small / Small → Large)` with a live direction indicator — works on both empty and filtered queries.
 
 ### 3. Built-in Hybrid Preview Pane & Developer Workflow
-- **Lazy Hybrid Preview Pane (`⌘P`)**: Instantiated on first use; previews images (with dimensions), PDFs (page count & render), syntax-highlighted code/Markdown/JSON/YAML, folders, ZIP/TAR archives, Quick Look thumbnails, and AI conversation transcripts.
+- **Lazy Hybrid Preview Pane (`⌘P`)**: Instantiated on first use with a **draggable split divider** (double-click to reset, width remembered); previews images (with dimensions), PDFs (page count & render), syntax-highlighted code/Markdown/JSON/YAML, folders, ZIP/TAR archives, Quick Look thumbnails, and AI conversation transcripts.
 - **Frecency Ranking (`FrecencyStore`)**: Learns from what you open with smooth half-life decay, boosting frequent targets within the top 300 prefix without copying the tail.
 - **Developer Shortcuts**: `⌘T` opens the folder in your Terminal (Ghostty, Warp, iTerm2, Terminal); `⌘E` opens items in your Editor (Antigravity, Cursor, VS Code, Zed, Windsurf, Xcode); `⌘D` pins/unpins saved searches.
 - **Flexible Index Scopes**: One-click **Everything Full-Disk Mode**, plus toggles for `CoreServices/Applications`, Trash/Caches, dependency directories, package contents, and mounted `.dmg` / external volumes.
@@ -170,7 +170,7 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Everything-v1.0.3-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
+1. Download **`Everything-v1.0.4-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"

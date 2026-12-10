@@ -112,6 +112,13 @@ final class PreviewPane: FlippedView {
         contentContainer.frame = NSRect(x: 0, y: 0, width: w, height: contentHeight)
         imageView.frame = NSRect(x: 16, y: 16, width: max(0, w - 32), height: max(0, contentHeight - 32))
         scrollView.frame = NSRect(x: 0, y: 0, width: w, height: contentHeight)
+        if textView.frame.width != w {
+            textView.frame.size.width = w
+            textView.textContainer?.containerSize = NSSize(
+                width: max(1, w - textView.textContainerInset.width * 2),
+                height: .greatestFiniteMagnitude
+            )
+        }
         emptyLabel.frame = NSRect(x: 16, y: max(0, (contentHeight - 20) / 2), width: max(0, w - 32), height: 20)
         metaSeparator.frame = NSRect(x: 0, y: contentHeight, width: w, height: px)
         titleLabel.frame = NSRect(x: 14, y: contentHeight + px + 8, width: max(0, w - 28), height: 17)
@@ -493,5 +500,91 @@ final class PreviewPane: FlippedView {
             out.append(NSAttributedString(string: msg + "\n", attributes: [.font: bodyFont, .foregroundColor: NSColor.labelColor]))
         }
         return out
+    }
+}
+
+/// Interactive split divider between the results list and the preview pane.
+/// Draws a crisp 1px hairline at rest and highlights with a resize cursor on hover/drag.
+final class PreviewDividerView: NSView {
+    static let hitWidth: CGFloat = 10
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+    private var hovered = false
+    private var dragging = false
+    private var tracking: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func updateTrackingAreas() {
+        if let tracking { removeTrackingArea(tracking) }
+        tracking = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self
+        )
+        addTrackingArea(tracking!)
+        super.updateTrackingAreas()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        if !dragging { needsDisplay = true }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
+        }
+        dragging = true
+        NSCursor.resizeLeftRight.push()
+        needsDisplay = true
+        // Track synchronously so fast drags stay responsive even if the pointer leaves the narrow hit strip.
+        while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseDragged {
+                if let superview {
+                    let point = superview.convert(next.locationInWindow, from: nil)
+                    onDrag?(point.x)
+                }
+            } else {
+                break
+            }
+        }
+        dragging = false
+        NSCursor.pop()
+        if let window {
+            let loc = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            hovered = bounds.contains(loc)
+        }
+        needsDisplay = true
+        onDragEnd?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let px = Theme.pixel(self)
+        let midX = floor(bounds.midX)
+        if dragging || hovered {
+            let lineWidth: CGFloat = dragging ? 2 : 1.5
+            NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.72 : 0.45).setFill()
+            NSRect(x: midX - floor(lineWidth / 2), y: 0, width: lineWidth, height: bounds.height).fill()
+            let pillH: CGFloat = min(32, max(16, bounds.height * 0.08))
+            let pillRect = NSRect(x: midX - 1.5, y: floor((bounds.height - pillH) / 2), width: 3, height: pillH)
+            NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.9 : 0.65).setFill()
+            NSBezierPath(roundedRect: pillRect, xRadius: 1.5, yRadius: 1.5).fill()
+        } else {
+            NSColor.separatorColor.setFill()
+            NSRect(x: midX, y: 0, width: px, height: bounds.height).fill()
+        }
     }
 }

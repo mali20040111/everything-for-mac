@@ -383,4 +383,49 @@ final class BugFixUITests: XCTestCase {
         try LoginItemManager.removeLaunchAgent(at: plistURL)
         XCTAssertFalse(FileManager.default.fileExists(atPath: plistURL.path))
     }
+
+    func testPreviewDividerDragClampsPersistsAndResetsOnDoubleClick() {
+        _ = NSApplication.shared
+        let suite = "maceverything-divider-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let controller = SearchViewController(snapshot: false, preferences: defaults)
+        controller.view.frame = NSRect(x: 0, y: 0, width: 1080, height: 620)
+        controller.setState(nil)
+        controller.setPreviewPaneVisible(true)
+        controller.view.layoutSubtreeIfNeeded()
+
+        let defaultListWidth = controller.results.frame.width
+        XCTAssertGreaterThan(defaultListWidth, 600)
+
+        // Dragging divider left widens the preview pane beyond the old 400pt cap.
+        controller.resizePreviewSplit(toDividerX: 400)
+        controller.persistPreviewSplitRatio()
+        XCTAssertEqual(controller.results.frame.width, 400, accuracy: 2)
+        XCTAssertNotNil(defaults.object(forKey: "previewPaneWidthRatio"))
+
+        // Extreme left drag clamps to minListWidth (280pt).
+        controller.resizePreviewSplit(toDividerX: 50)
+        XCTAssertEqual(controller.results.frame.width, 280, accuracy: 2)
+
+        // Extreme right drag clamps preview pane to minPreviewWidth (220pt).
+        controller.resizePreviewSplit(toDividerX: 1050)
+        XCTAssertEqual(controller.results.frame.width, 1080 - 220 - Theme.pixel(controller.view), accuracy: 2)
+
+        // Reloading with persisted ratio restores the saved split width.
+        controller.resizePreviewSplit(toDividerX: 460)
+        controller.persistPreviewSplitRatio()
+        let reloaded = SearchViewController(snapshot: false, preferences: defaults)
+        reloaded.view.frame = NSRect(x: 0, y: 0, width: 1080, height: 620)
+        reloaded.setState(nil)
+        reloaded.setPreviewPaneVisible(true)
+        reloaded.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(reloaded.results.frame.width, 460, accuracy: 2)
+
+        // Double-clicking resets back to default and clears the stored preference.
+        controller.resetPreviewSplit()
+        XCTAssertNil(defaults.object(forKey: "previewPaneWidthRatio"))
+        XCTAssertEqual(controller.results.frame.width, defaultListWidth, accuracy: 2)
+    }
 }

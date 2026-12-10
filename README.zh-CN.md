@@ -6,7 +6,7 @@
 *不依赖 Spotlight · 仅 ~47 字节/条目内存 · 内置预览窗格、Everything 扩展语法、7 大 AI 平台与本地 MCP Server。*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.3-2563eb?style=flat-square" alt="Release v1.0.3"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.4-2563eb?style=flat-square" alt="Release v1.0.4"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/内存占用-~47%20B%2F条目-059669?style=flat-square" alt="~47 字节/条目内存">
   <img src="https://img.shields.io/badge/MCP-内置本地服务-7c3aed?style=flat-square" alt="内置本地 MCP Server">
@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.3</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.4</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -61,7 +61,7 @@
 - **显式正序 / 倒序排序**：排序菜单清晰列出 `名称（A→Z / Z→A）`、`修改时间（从新到旧 / 从旧到新）`、`大小（从大到小 / 从小到大）`，按钮实时显示方向箭头，**空搜索框与关键字检索下均即时生效**。
 
 ### 3. 内置混合预览窗格与开发者效率动作
-- **按需懒加载混合预览窗格（`⌘P`）**：首次打开时创建，实时预览图片（含尺寸）、PDF（页数与首页）、代码/Markdown/JSON/YAML 语法高亮、文件夹子项、ZIP/TAR 压缩包内容、Quick Look 缩略图与 AI 对话正文。
+- **按需懒加载混合预览窗格（`⌘P`）**：首次打开时创建，支持**拖动中间分割线自由调节宽度**（双击还原默认比例并自动记忆）；实时预览图片（含尺寸）、PDF（页数与首页）、代码/Markdown/JSON/YAML 语法高亮、文件夹子项、ZIP/TAR 压缩包内容、Quick Look 缩略图与 AI 对话正文。
 - **Frecency 常用度置顶（`FrecencyStore`）**：结合打开频次与半衰期衰减自动提升常用目标，仅重排前 300 项前缀，不复制海量尾部结果。
 - **开发者快捷键**：`⌘T` 在终端打开所在目录（支持 Ghostty / Warp / iTerm2 / Terminal）；`⌘E` 用编辑器打开选中项（支持 Antigravity / Cursor / VS Code / Zed / Windsurf / Xcode）；`⌘D` 收藏/取消收藏常用查询。
 - **灵活索引范围**：内置一键 **Everything 全盘模式**，可按需开启 `CoreServices/Applications`、废纸篓/缓存、依赖目录、包内容以及外置磁盘 / 挂载 `.dmg` 镜像。
@@ -170,7 +170,7 @@
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.3-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.4-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Everything.app"

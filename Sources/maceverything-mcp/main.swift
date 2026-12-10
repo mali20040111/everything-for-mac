@@ -5,7 +5,7 @@ import Darwin
 /// over an owner-only (0600) Unix Domain Socket.
 private let protocolVersion = "2025-03-26"
 private let serverName = "everything-mcp"
-private let serverVersion = "1.0.4"
+private let serverVersion = "1.0.5"
 
 private var customSocketPath: String? {
     if let env = ProcessInfo.processInfo.environment["MACEVERYTHING_IPC_SOCKET"], !env.isEmpty {

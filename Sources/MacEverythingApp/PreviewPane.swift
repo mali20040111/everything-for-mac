@@ -91,6 +91,7 @@ final class PreviewPane: FlippedView {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
+        scrollView.scrollerStyle = .overlay
         scrollView.autohidesScrollers = true
         scrollView.isHidden = true
 
@@ -112,6 +113,7 @@ final class PreviewPane: FlippedView {
         contentContainer.frame = NSRect(x: 0, y: 0, width: w, height: contentHeight)
         imageView.frame = NSRect(x: 16, y: 16, width: max(0, w - 32), height: max(0, contentHeight - 32))
         scrollView.frame = NSRect(x: 0, y: 0, width: w, height: contentHeight)
+        if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
         if textView.frame.width != w {
             textView.frame.size.width = w
             textView.textContainer?.containerSize = NSSize(
@@ -503,10 +505,10 @@ final class PreviewPane: FlippedView {
     }
 }
 
-/// Interactive split divider between the results list and the preview pane.
-/// Draws a crisp 1px hairline at rest and highlights with a resize cursor on hover/drag.
+/// Minimalist 1px split divider between the results list and the preview pane.
+/// Keeps the original hairline look while providing a 6pt right-side drag strip (no overlap with ResultsView's scrollbar).
 final class PreviewDividerView: NSView {
-    static let hitWidth: CGFloat = 10
+    static let hitWidth: CGFloat = 6
     var onDrag: ((CGFloat) -> Void)?
     var onDragEnd: (() -> Void)?
     var onDoubleClick: (() -> Void)?
@@ -550,7 +552,6 @@ final class PreviewDividerView: NSView {
         dragging = true
         NSCursor.resizeLeftRight.push()
         needsDisplay = true
-        // Track synchronously so fast drags stay responsive even if the pointer leaves the narrow hit strip.
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseDragged {
                 if let superview {
@@ -573,18 +574,15 @@ final class PreviewDividerView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let px = Theme.pixel(self)
-        let midX = floor(bounds.midX)
-        if dragging || hovered {
-            let lineWidth: CGFloat = dragging ? 2 : 1.5
-            NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.72 : 0.45).setFill()
-            NSRect(x: midX - floor(lineWidth / 2), y: 0, width: lineWidth, height: bounds.height).fill()
-            let pillH: CGFloat = min(32, max(16, bounds.height * 0.08))
-            let pillRect = NSRect(x: midX - 1.5, y: floor((bounds.height - pillH) / 2), width: 3, height: pillH)
-            NSColor.controlAccentColor.withAlphaComponent(dragging ? 0.9 : 0.65).setFill()
-            NSBezierPath(roundedRect: pillRect, xRadius: 1.5, yRadius: 1.5).fill()
+        let color: NSColor
+        if dragging {
+            color = NSColor.labelColor.withAlphaComponent(0.35)
+        } else if hovered {
+            color = NSColor.labelColor.withAlphaComponent(0.22)
         } else {
-            NSColor.separatorColor.setFill()
-            NSRect(x: midX, y: 0, width: px, height: bounds.height).fill()
+            color = NSColor.separatorColor
         }
+        color.setFill()
+        NSRect(x: 0, y: 0, width: px, height: bounds.height).fill()
     }
 }

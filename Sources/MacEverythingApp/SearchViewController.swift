@@ -401,8 +401,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             let listWidth = max(Self.minListWidth, w - previewWidth - px)
             let actualPreviewWidth = max(0, w - listWidth - px)
             results.frame = NSRect(x: 0, y: top, width: listWidth, height: region.height)
-            let hitW = PreviewDividerView.hitWidth
-            previewSeparator.frame = NSRect(x: floor(listWidth - hitW / 2), y: top, width: hitW, height: region.height)
+            previewSeparator.frame = NSRect(x: listWidth, y: top, width: PreviewDividerView.hitWidth, height: region.height)
             previewPane?.frame = NSRect(x: listWidth + px, y: top, width: actualPreviewWidth, height: region.height)
         } else {
             results.frame = region

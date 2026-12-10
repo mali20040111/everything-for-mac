@@ -2,13 +2,14 @@
 
 # Everything
 
-**Sub-millisecond native macOS file & local AI conversation search for Apple Silicon.**  
-*Zero Spotlight. ~47 bytes/entry RAM. Built-in Preview Pane, Everything Filters, 7 AI Platforms & Local MCP Server.*
+**Sub-millisecond native macOS file, semantic app & local AI chat search for Apple Silicon.**  
+*Zero Spotlight · ~46 B/entry RAM · 0.0% Idle CPU · Semantic App Aliases · Built-in Preview Pane · 7 AI Platforms · Local MCP Server.*
 
 <p>
   <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.6-2563eb?style=flat-square" alt="Release v1.0.6"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
-  <img src="https://img.shields.io/badge/memory-~47%20B%2Fentry-059669?style=flat-square" alt="~47 bytes/entry RAM">
+  <img src="https://img.shields.io/badge/memory-~46%20B%2Fentry-059669?style=flat-square" alt="~46 bytes/entry RAM">
+  <img src="https://img.shields.io/badge/idle%20CPU-0.0%25-0d9488?style=flat-square" alt="0.0% idle CPU">
   <img src="https://img.shields.io/badge/MCP-Built--in%20Server-7c3aed?style=flat-square" alt="Built-in MCP Server">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-4b5563?style=flat-square" alt="MIT License"></a>
 </p>
@@ -17,6 +18,8 @@
   <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.6</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
+  &nbsp;·&nbsp;
+  <a href="#why-everything">Why Everything</a>
   &nbsp;·&nbsp;
   <a href="#highlights">Highlights</a>
   &nbsp;·&nbsp;
@@ -31,7 +34,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/search-en-dark.png">
-  <img src="./assets/readme/search-en-light.png" width="100%" alt="Everything search panel with real-time syntax highlighting, live results, and built-in Preview Pane">
+  <img src="./assets/readme/search-en-light.png" width="100%" alt="Everything search panel with real-time syntax highlighting, live results, built-in Preview Pane, and clickable Copy Path footer">
 </picture>
 
 </div>
@@ -40,68 +43,102 @@
 
 ## Overview
 
-**Everything** brings Windows Everything's instant, keystroke-by-keystroke file search to Apple Silicon Macs — and extends it for modern developer & AI workflows.
+**Everything** brings Windows Everything's instant, keystroke-by-keystroke full-disk search to Apple Silicon Macs — and goes far beyond plain filename lookup for modern developers and AI workflows.
 
-Instead of relying on Spotlight, it scans your disks directly with `getattrlistbulk`, stores filenames in a tightly packed **Structure-of-Arrays (SoA)** index (**~47 bytes/entry**, ~17 MB for 360K files), tracks live changes via **FSEvents**, previews files and AI conversations side by side, and exposes your local index safely to coding agents via a **built-in MCP server**.
+Instead of relying on Spotlight (`mds`), it scans volumes directly with `getattrlistbulk`, packs filenames into a tightly compressed **Structure-of-Arrays (SoA)** index (**~46 bytes/entry**, ~16 MB for 350K files), syncs changes via coalesced **FSEvents**, launches apps semantically by localized name/category/alias, previews files & local AI chats side by side, and exposes your index safely to coding agents via a **built-in zero-dependency MCP server**.
+
+---
+
+## Why Everything?
+
+How **Everything** compares with common macOS search & launcher tools:
+
+| Dimension | macOS Spotlight | Raycast / Alfred | Heavy Trigram Port (`MacEverything`) | **Everything (this project)** |
+| --- | --- | --- | --- | --- |
+| **Search Speed (350K+ files)** | Often lags / stalls on `mds` re-index | Relies on Spotlight for file search | Sub-ms, but heavy index RAM | **0.09–0.26 ms** median (64B ARM64 NEON + O(N) bucket sort) |
+| **Index Memory Footprint** | System `mds_stores` spikes | Depends on Spotlight + extensions | GB-scale Trigram inverted index | **~46 B/entry** (~16 MB array / ~83 MB total RSS) |
+| **Idle CPU / GPU / Battery** | Periodic `mds` CPU spikes | Electron/extension background work | Multi-file WAL & heavier wakeups | **0.0% idle CPU** (O(1) `appVersion`, coalesced FSEvents, inactive hidden blur) |
+| **Power-User File Syntax** | Limited (`kind:`, `date:`) | Basic file filters | Full Everything syntax | **Full Everything syntax** + live Undo-safe syntax coloring & Ghost autocomplete |
+| **Semantic App Launching** | Localized name & `MDItemKeywords` | Built-in + manual aliases | Filename only | **3-Layer Semantic App Search** (localized name + `Info.plist`/categories + curated ecosystem + custom aliases + Pinyin + Frecency) |
+| **Chinese Pinyin Support** | Limited / slow cold start | Partial via plugins | Basic | **28× faster cold Pinyin** (compiled 20,992-Han static table, 8.2 ms cold) |
+| **Built-in File Preview** | Quick Look only | Quick Look / basic | Limited | **Hybrid Preview Pane (`⌘P`)** with 1px draggable split, code highlight, PDF/image cache, 1-click **Copy Path**, + reliable Quick Look `Esc` |
+| **Local AI Chat Search** | None | None | None | **7 AI Platforms** (Claude Code, Codex, Antigravity, Cursor, DeepSeek Harness, OpenCode, WorkBuddy) |
+| **Local MCP Server** | None | None | File search only | **Built-in `everything-mcp`** (`0600` Unix socket, file + AI chat tools, 1-click Settings setup) |
+| **Dependencies & License** | Closed macOS | Proprietary / Paid Pro | Open-source | **Zero third-party deps · Pure Swift + C · MIT** |
 
 ---
 
 ## Highlights
 
-### 1. Sub-Millisecond Search & 28× Faster Cold-Start Pinyin
-- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/CMacEverything/cmaceverything.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch` in candidate loops, and fused single-pass C filter/score routines (`ext:`, `noext:`, `size:`, `dm:`, `depth:`, `len:`, `kind:`).
-- **O(N) Bucket Sort & Zero-Churn `ScratchPool`**: 4096-bucket counting sort with compacted histogram copies, parallel large-result bucket merges, parallel empty-query scanning, SIMD-accelerated anchored regex prefixes (`^IMG_\d+`), and SWAR + SplitMix64 16-slot prefetched hashing (`buildHash` 7.2× faster).
-- **25×–28× Faster First Pinyin Search**: Compiles the complete 20,992-Han reading table into the binary (`PinyinTable.swift`) and reads pre-indexed Pinyin keys directly during search — cutting cold-start `wd` search from **232.54 ms → 8.22 ms** (see [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)).
-- **Hardened Single-File Persistence**: Direct-read loading into mutable SoA buffers, `F_NOCACHE` index writes (zero OS page-cache pollution), `UUID` + `O_EXCL` atomic concurrent saves, and vectorized `sift_validate_index` integrity checks.
+### 1. Sub-Millisecond ARM64 NEON Engine & 28× Faster Cold-Start Pinyin
+- **64-Byte Unrolled ARM64 NEON Engine** (`Sources/CMacEverything/cmaceverything.c`): Single-op ASCII case folding (`vorrq_u8(v, 0x20)`), exponential gallop + binary lookup on `nameOff[]`, software `__builtin_prefetch`, and fused single-pass C filter/score routines (`ext:`, `noext:`, `size:`, `dm:`, `depth:`, `len:`, `kind:`).
+- **O(N) Bucket Sort & Zero-Churn `ScratchPool`**: 4096-bucket counting sort with compacted histogram copies, parallel large-result bucket merges, SIMD-accelerated anchored regex prefixes (`^IMG_\d+`), and SWAR + SplitMix64 16-slot prefetched hashing (`buildHash` 7.2× faster).
+- **25×–28× Faster First Pinyin Search**: Compiles all 20,992 Han readings into the binary (`PinyinTable.swift`) and reads pre-indexed Pinyin keys directly — cutting cold-start `wd` search from **232.54 ms → 8.22 ms** ([`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md)).
+- **Hardened Single-File Persistence**: Direct-read loading (~2.5 ms cold load), `F_NOCACHE` index writes (zero OS page-cache pollution), `UUID` + `O_EXCL` atomic saves, and vectorized `sift_validate_index` integrity checks.
 
-### 2. Real-Time Syntax Highlighting, Ghost Autocomplete & Extended Filters
-- **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filter names, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
-- **Inline Ghost Autocomplete**: Suggests completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
-- **Everything-Style Extended Syntax**: Supports category shorthands (`music:`, `audio:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`, `dir:`, with optional inline keywords like `music:bach` or `video:demo`) alongside `file:`, `folder:`, `ext:`, `noext:`, `kind:`, `depth:`, `len:`, `parent:`, `ww:`/`wholeword:`, `wfn:`/`wholefilename:`, inclusive `size:>=`/`<=`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
-- **Explicit Ascending / Descending Sort**: Choose `Name (A → Z / Z → A)`, `Date Modified (New → Old / Old → New)`, or `Size (Large → Small / Small → Large)` with a live direction indicator — works on both empty and filtered queries.
+### 2. Three-Layer Semantic App Search & Custom Aliases *(New in v1.0.6)*
+Pure filename search misses apps whose disk name differs from how you think of them (`Terminal.app` vs `终端`, `Ghostty.app` vs `终端`/`terminal`, `NeteaseMusic.app` vs `网易云`/`音乐`). Everything solves this without bloating the core file index:
+- **Layer 1 — Automatic macOS Bundle Extraction**: Incrementally reads localized display names, `MDItemKeywords` from `Info.plist` / `InfoPlist.strings`, high-signal `LSApplicationCategoryType`, and strict document types / URL schemes (auto-discovering terminals, browsers, mail clients, archivers, media players, PDF/Markdown apps with zero hardcoding — while strictly excluding false positives like VS Code, Xcode, or Shadowrocket from terminal searches). Includes bilingual concept expansion + automatic Pinyin.
+- **Layer 2 — Curated Silent-App Fallback**: Covers popular apps that omit bundle keywords (e.g. `Maccy` → clipboard, `PixPin` → screenshot, `Clash Verge`/`v2rayN` → proxy, `Spotify`/`QQMusic` → music, `WeChat`/`Telegram` → chat).
+- **Layer 3 — User Custom Aliases (Right-Click + Settings)**: Right-click any `.app` → **Set Search Aliases…** or manage all custom aliases in **Settings → App Search Aliases**; supports commas, spaces, quoted phrases, and instant Pinyin matching.
+- **Relevance-Merged Ranking + Frecency**: Ranked on the exact same score scale as C file hits (Localized Exact > Custom Alias > Category/Keyword > Generic File Substring) and boosted by `FrecencyStore` — open `Ghostty` twice and it naturally rises above `Terminal`.
 
-### 3. Built-in Hybrid Preview Pane & Developer Workflow
-- **Lazy Hybrid Preview Pane (`⌘P`)**: Instantiated on first use with a **draggable split divider** (double-click to reset, width remembered); previews images (with dimensions), PDFs (page count & render), syntax-highlighted code/Markdown/JSON/YAML, folders, ZIP/TAR archives, Quick Look thumbnails, and AI conversation transcripts.
-- **Frecency Ranking (`FrecencyStore`)**: Learns from what you open with smooth half-life decay, boosting frequent targets within the top 300 prefix without copying the tail.
-- **Developer Shortcuts**: `⌘T` opens the folder in your Terminal (Ghostty, Warp, iTerm2, Terminal); `⌘E` opens items in your Editor (Antigravity, Cursor, VS Code, Zed, Windsurf, Xcode); `⌘D` pins/unpins saved searches.
-- **Flexible Index Scopes**: One-click **Everything Full-Disk Mode**, plus toggles for `CoreServices/Applications`, Trash/Caches, dependency directories, package contents, and mounted `.dmg` / external volumes.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/app-semantic-en-dark.png">
+    <img src="./assets/readme/app-semantic-en-light.png" width="100%" alt="Everything 3-layer semantic app search finding both Terminal.app and Ghostty.app with highlighted match badges">
+  </picture>
+</p>
 
-### 4. Local AI Conversation Search Across 7 Platforms
+### 3. Real-Time Syntax Highlighting, Ghost Autocomplete & Extended Filters
+- **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filters, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
+- **Inline Ghost Autocomplete**: Predicts completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
+- **Everything-Style Extended Syntax**: Category shorthands (`music:`, `audio:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`, `dir:`, standalone or inline like `music:bach`) plus `file:`, `folder:`, `ext:`, `noext:`, `kind:`, `depth:`, `len:`, `parent:`, `ww:`, `wfn:`, `size:>=`/`<=`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
+- **Explicit Ascending / Descending Sort**: `Name (A → Z / Z → A)`, `Date Modified (New → Old / Old → New)`, and `Size (Large → Small / Small → Large)` with live direction arrows on both empty and filtered queries.
+
+### 4. Hybrid Preview Pane, Clickable Footer & Ultra-Low Idle Energy
+- **Lazy Hybrid Preview Pane (`⌘P`)**: Minimalist **1px draggable split divider** (double-click to reset, ratio persisted), overlay scrollers, roomy 94pt metadata footer with middle-truncated filename/path tooltips and an inline **Copy Path** button; previews images (dimensions + off-main-thread decode & 24-item session cache purged on hide), PDFs, syntax-highlighted code/Markdown/JSON/YAML, folders, ZIP/TAR archives, Quick Look thumbnails, and AI chat transcripts.
+- **Clickable Footer Bar & Reliable Quick Look `Esc`**: Displays **`⌥⌘C Copy Path`** alongside Open, Reveal, Preview, Copy File, and Syntax — every footer hint is hoverable & clickable with responsive width fitting; opening Quick Look (`Space` / `⌘Y`) activates cleanly and installs a local key monitor so `Esc` / `Space` always dismisses preview and returns focus to Everything.
+- **Built for 0.0% Idle CPU & Minimal Energy Impact**:
+  - **`IndexStore.appVersion` O(1) Tracking**: Unrelated filesystem writes never scan the index to refresh apps (0 background scans while idle).
+  - **Coalesced FSEvents & Timers**: Removes `kFSEventStreamCreateFlagNoDefer` (`0.35s` burst coalescing) and adds power-saving `tolerance`/`leeway` across all timers.
+  - **Zero Idle GPU Backdrop Blur**: Switches `NSVisualEffectView` to `.inactive` and purges preview bitmap caches as soon as the panel hides.
+- **Developer Shortcuts**: `⌘T` opens the folder in Terminal (Ghostty, Warp, iTerm2, Terminal); `⌘E` opens in Editor (Antigravity, Cursor, VS Code, Zed, Windsurf, Xcode); `⌘D` pins/unpins saved searches.
+
+### 5. Local AI Chat Search Across 7 Platforms
 - **Supported Platforms**: **Claude Code** (CLI & Desktop), **Codex**, **WorkBuddy**, **Antigravity**, **DeepSeek Harness**, **Cursor**, and **OpenCode**.
-- **Two-Level Platform → Project Browsing**: Empty query in the AI Topics tab groups conversations by installed platform, and entering a platform neatly groups them by project folder via SQL `GROUP BY` (plus a `General` folder for unassigned chats) — single-click, double-click, `↵`, or `→` to drill in (`←` / `Esc` to step back); type immediately for instant scoped or cross-platform full-text search.
-- **Strict Presence Visibility**: Uninstalled AI tools with zero cached topics stay completely hidden across Settings, AI Topics, and MCP.
-- **Resilient Local Sync & Zero-CPU Controls**: Read-only SQLite/JSONL ingestion with B-tree PK range scans (Cursor), WAL-safe busy retry (`-shm` excluded to prevent self-triggering loops), optional **Real-time background sync** toggle + manual **Sync Now** button, UTF-8 fast-path Pinyin title search, `dm:` date filtering, archived topic toggle, Codex deleted-thread tracking, and Antigravity/OpenCode subagent filtering.
+- **Two-Level Platform → Project Browsing**: Empty query groups chats by installed platform; drilling in groups by project folder via SQL `GROUP BY` (plus `General` for unassigned chats) — click, `↵`, or `→` to enter (`←` / `Esc` to go back); type anywhere for instant scoped or cross-platform full-text search.
+- **Strict Presence Visibility & Zero-CPU Sync Controls**: Uninstalled tools stay completely hidden; WAL-safe read-only ingestion (`-shm` excluded), optional **Real-time background sync** toggle + manual **Sync Now**, Pinyin title search, `dm:` date filtering, archived chat toggle, and Codex/Antigravity/OpenCode hygiene fixes.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/ai-topics-en-dark.png">
-    <img src="./assets/readme/ai-topics-en-light.png" width="100%" alt="Everything AI Topics view browsing local conversations across platforms with live Preview Pane">
+    <img src="./assets/readme/ai-topics-en-light.png" width="100%" alt="Everything local AI Chats full-text search across 7 platforms with live Preview Pane">
   </picture>
 </p>
 
-### 5. Built-in MCP Server (`everything-mcp`)
-- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/everything-mcp` communicating over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Everything/ipc.sock`).
-- **One-Click Client Setup** in Settings for detected clients (**Claude Code**, **Claude Desktop**, **Codex**, **Antigravity**, **Cursor**, **OpenCode** — automatically showing only clients installed on your Mac).
+### 6. Built-in MCP Server (`everything-mcp`)
+- Bundled zero-dependency MCP stdio binary inside `Everything.app/Contents/MacOS/everything-mcp` over an owner-only (`0600`) Unix Domain Socket (`~/Library/Application Support/Everything/ipc.sock`).
+- **One-Click Client Setup** in Settings for detected clients (**Claude Code**, **Claude Desktop**, **Codex**, **Antigravity**, **Cursor**, **OpenCode**).
 
 ---
 
 ## Benchmarks
 
-Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on a real macOS index (~359K entries; memory stays **~47.3 bytes/entry**, ~17 MB array footprint):
+Measured on **Apple M4 (10-core)** with Release builds of `maceverything-cli` on a real macOS index (**351K–361K entries**; array footprint **46.4 bytes/entry**, ~16.3 MB; live app idle **0.0% CPU**, **~83 MB RSS**):
 
-### Hot Search — Single Volume (~344K entries) & Multi-Volume (2.34M entries)
+### Hot Search — Single Volume (~351K entries) & Multi-Volume (2.34M entries)
 | Workload | Baseline (median / p95) | **Everything** (median / p95) | Speedup |
 | --- | ---: | ---: | ---: |
-| `buildHash` (hash table build) | 53.59 ms | **7.45 ms** | **7.2×** |
-| `a` (180K hits) | 13.43 / 19.99 ms | **1.32 / 1.59 ms** | **10.2×** |
-| `e` (64K hits) | 5.19 / 6.45 ms | **1.32 / 1.51 ms** | **3.9×** |
-| `re` (12.5K hits) | 0.98 / 1.11 ms | **0.28 / 0.37 ms** | **3.5×** |
-| `kind:image` (8K hits) | 0.28 / 0.28 ms | **0.11 / 0.12 ms** | **2.7×** |
-| `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.11 ms** | **14.2×** |
+| `buildHash` (hash table build) | 53.59 ms | **5.81 ms** | **9.2×** |
+| `a` (178K hits) | 13.43 / 19.99 ms | **1.34 / 1.59 ms** | **10.0×** |
+| `e` (64K hits) | 5.19 / 6.45 ms | **1.40 / 1.67 ms** | **3.7×** |
+| `re` (11.5K hits) | 0.98 / 1.11 ms | **0.26 / 0.44 ms** | **3.8×** |
+| `kind:image` (8.8K hits) | 0.28 / 0.28 ms | **0.11 / 0.12 ms** | **2.5×** |
+| `dm:7d ext:md` (fused C filter) | 0.41 ms | **0.14 / 0.18 ms** | **3.0×** |
+| `regex:^IMG_\d+` | 1.32 / 1.34 ms | **0.09 / 0.14 ms** | **15.3×** |
 | Multi-vol `a` (2.34M entries) | 18.66 / 19.52 ms | **1.74 / 2.01 ms** | **10.7×** |
-| Multi-vol `kind:image` (2.34M entries) | 6.76 / 6.94 ms | **0.77 / 0.87 ms** | **8.8×** |
-
-In **v1.0.1** (~361K real entries), pushing `ext:` / `noext:` / `size:` / `dm:` / `depth:` / `len:` into the fused C filter/score path further accelerated filtered queries over v1.0.0: `dm:7d ext:md` **0.409 → 0.117 ms (3.50×)** and `ext:png` **0.352 → 0.157 ms (2.24×)**, while multi-volume (2.36M entries) `item` (2.0M hits) dropped **7.38 → 6.57 ms** and `kind:image` reached **0.70 ms** (p95 **0.72 ms**).
+| Multi-vol `kind:image` (2.34M entries) | 6.76 / 6.94 ms | **0.70 / 0.72 ms** | **9.7×** |
 
 ### Cold-Start First Search (~359K real entries, fresh process per run)
 | Workload | Before Cold-Load Opt (P50) | **Everything** (P50) | Speedup |
@@ -109,8 +146,7 @@ In **v1.0.1** (~361K real entries), pushing `ext:` / `noext:` / `size:` / `dm:` 
 | First search `wd` | 232.54 ms | **8.22 ms** | **28.3×** |
 | First search `file:wd` | 232.97 ms | **8.69 ms** | **26.8×** |
 | First search `wd ext:md` | 233.77 ms | **8.43 ms** | **27.7×** |
-| `IndexStore.load` alone (31 pairs) | 2.10 ms | **1.89 ms** | **1.11×** |
-| Debug panel snapshot `wd` (AppKit + PNG) | 558.89 ms | **298.53 ms** | **1.87×** |
+| `IndexStore.load` alone | 2.10 ms | **1.89–2.51 ms** | **~1.1×** |
 
 Full cold-load report & reproducible benchmark script: [`docs/LOAD_PERFORMANCE.md`](./docs/LOAD_PERFORMANCE.md) · [`Tests/Scripts/benchmark_cold_load.py`](./Tests/Scripts/benchmark_cold_load.py).
 
@@ -118,7 +154,7 @@ Full cold-load report & reproducible benchmark script: [`docs/LOAD_PERFORMANCE.m
 
 ## Built-in MCP Server
 
-Give any local coding agent sub-millisecond file and AI conversation lookup without shell spawning or `find`/`mdfind` overhead.
+Give any local coding agent sub-millisecond file and AI chat lookup without spawning `find` / `mdfind`:
 
 | MCP Tool | Description |
 | --- | --- |
@@ -128,7 +164,7 @@ Give any local coding agent sub-millisecond file and AI conversation lookup with
 | `search_ai_topics` | Full-text search across indexed local AI conversations (optionally scoped by platform) |
 | `read_ai_topic` | Read message previews for a matched AI conversation |
 
-Open **Settings → Local MCP Server** to enable one-click integration for your installed AI clients, or configure manually with `/Applications/Everything.app/Contents/MacOS/everything-mcp`.
+Open **Settings → AI Integration (MCP)** for one-click configuration, or point your MCP client to `/Applications/Everything.app/Contents/MacOS/everything-mcp`.
 
 ---
 
@@ -137,13 +173,14 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 ### Search Syntax
 | Input | Meaning |
 | --- | --- |
-| `wd`, `wendang` | Pinyin initials or full Pinyin (filenames and AI topic titles) |
+| `终端`, `zd`, `music`, `截图` | 3-layer semantic app search (localized names, `MDItemKeywords`, categories, curated & custom aliases) + Pinyin |
+| `wd`, `wendang` | Pinyin initials or full Pinyin (filenames, app aliases, and AI chat titles) |
 | `foo bar` / `foo \| bar` / `!node_modules` | AND / OR / exclude matching names or ancestor folders |
 | `*.png` / `~/Desktop/ png` | Wildcards / restrict to directory subtree |
 | `ext:pdf,docx` / `noext:` | By extension / files without an extension |
 | `file:` / `folder:` / `dir:` | Files only (`file:report`) / folders only (`folder:src`, `dir:`) |
-| `music:` / `video:` / `application:` | Category shorthands (`audio:`, `music:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`) — works standalone (`music:`) or inline (`music:bach`) |
-| `kind:code` | Filter by kind (`folder`, `app`, `doc`, `image`, `video`, `audio`, `code`, `archive`, plus aliases like `kind:music`) |
+| `music:` / `video:` / `app:` | Category shorthands (`audio:`, `music:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`) |
+| `kind:code` | Filter by kind (`folder`, `app`, `doc`, `image`, `video`, `audio`, `code`, `archive`) |
 | `size:>=10mb` / `dm:7d` | Size (`>`, `>=`, `<`, `<=`, `..`) / modified date (`dm:today`, `dm:week`, `dm:2026-10-01`) |
 | `depth:<=3` / `len:>20` | Directory depth / filename byte length |
 | `parent:Sources` | Direct parent folder name match |
@@ -159,9 +196,9 @@ Open **Settings → Local MCP Server** to enable one-click integration for your 
 | <kbd>⌘</kbd><kbd>T</kbd> / <kbd>⌘</kbd><kbd>E</kbd> | Open folder in Terminal / Open selection in Editor |
 | <kbd>⌘</kbd><kbd>D</kbd> | Pin / unpin current query to Saved Searches |
 | <kbd>Tab</kbd> / end-of-line <kbd>→</kbd> | Accept Ghost autocomplete suggestion (`Tab` cycles filters otherwise) |
-| <kbd>Click</kbd> / <kbd>↵</kbd> / <kbd>→</kbd> / <kbd>←</kbd> | Browse AI Topics by platform (enter / go back) |
-| <kbd>Space</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look preview (supports multi-select & empty-field Space) |
-| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy file(s) / Copy path(s) / Copy name(s) |
+| <kbd>Click</kbd> / <kbd>↵</kbd> / <kbd>→</kbd> / <kbd>←</kbd> | Browse AI Chats by platform & project (enter / go back) |
+| <kbd>Space</kbd> / <kbd>⌘</kbd><kbd>Y</kbd> | Quick Look preview (`Esc` / `Space` always returns cleanly to Everything) |
+| <kbd>⌘</kbd><kbd>C</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>C</kbd> / <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy file(s) / Copy path(s) (also clickable in Preview Pane & Footer) / Copy name(s) |
 | <kbd>⌘</kbd><kbd>⌫</kbd> | Move to Trash (supports Shift multi-select batch trash) |
 | <kbd>⌘</kbd><kbd>1</kbd>…<kbd>9</kbd> / <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>/</kbd> / <kbd>⌘</kbd><kbd>Q</kbd> | Jump to filter tab / Clear search / Syntax reference / Quit Everything |
 
@@ -199,12 +236,12 @@ scripts/install.sh     # builds Release, installs /Applications/Everything.app, 
 
 ## Architecture & Privacy
 
-- **100% Local & Private**: File indexes, frecency history, AI topic indexes, and the `0600` local MCP socket all remain strictly in `~/Library/Application Support/Everything/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
+- **100% Local & Private**: File indexes, custom app aliases, frecency history, AI chat indexes, and the `0600` local MCP socket stay strictly in `~/Library/Application Support/Everything/` with zero telemetry or uploads. Manual "Check for Updates" queries only this repository's GitHub Releases API.
 - **Zero Third-Party Dependencies**: Pure Swift 5 + a single C target (`CMacEverything`) using Apple system frameworks only.
 - **Project Layout**:
   - `Sources/CMacEverything` — 64B NEON search, fused scoring, whole-word matching, prefetching, `getattrlistbulk`, SWAR/SplitMix64 hash, vectorized validation
-  - `Sources/MacEverythingCore` — Scanner, SoA index, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
-  - `Sources/MacEverythingApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `PreviewPane`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
+  - `Sources/MacEverythingCore` — Scanner, SoA index with O(1) `appVersion`, compiled `PinyinTable`, query parser, O(N) bucket-sort searcher, coalesced FSEvents updater, `F_NOCACHE` persistence, `FrecencyStore`
+  - `Sources/MacEverythingApp` — AppKit panel, `SearchField` syntax highlighter & Ghost overlay, `AppSemanticIndex` & `AppAliasStore`, `PreviewPane` (cached decode + Copy Path), clickable `FooterBar`, `LocalIPCServer`, `MCPConfigManager`, `DeveloperActions`, `SavedSearches`, Settings, `AITopics/`
   - `Sources/maceverything-mcp` — Standalone zero-dependency MCP stdio proxy bundled in `Everything.app` as `everything-mcp`
   - `Sources/maceverything-cli` — CLI scanner, query tester, and single/multi-volume benchmark tool
 
@@ -214,12 +251,12 @@ Deep-dive docs: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) · [`docs/AI_TO
 
 ## Design Inspirations, Advantages & Acknowledgments
 
-Everything stands on the shoulders of **two remarkable open-source projects**, combining the ultra-compact native architecture of the first with the power-user & AI-agent workflow ideas of the second — while avoiding heavy memory bloat:
+Everything stands on the shoulders of **two remarkable open-source projects**, combining the ultra-compact native architecture of the first with the power-user & AI-agent workflow ideas of the second — while adding semantic app launching, 0.0% idle energy engineering, and 7-platform AI chat search:
 
 | Reference Project | What Inspired Us | How Everything Goes Further |
 | --- | --- | --- |
-| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)<br>by Lin Zhihuang (MIT) | Compact ~47 B/entry SoA index, `getattrlistbulk` scanning, APFS dual-device & FSEvents live syncing, native AppKit foundation | **2×–14× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **25×–28× faster** cold Pinyin first-search (compiled 20,992-Han table), explicit Asc/Desc sorting (including empty query), lazy Preview Pane (`⌘P`), Frecency ranking, `⌘T`/`⌘E`/`⌘D` actions, 4 more AI platforms (Antigravity, Harness, Cursor, OpenCode), and Codex/Antigravity reliability fixes |
-| [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | Everything-style filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), live syntax highlighting + Ghost autocomplete, `F_NOCACHE` persistence, `__builtin_prefetch`, Unix Socket IPC + local MCP Server | Preserves **~47 B/entry RAM** (~17 MB for 360K files) instead of GB-scale in-memory Trigram inverted indices; preserves **single-file atomic persistence** (`UUID` + `O_EXCL` + vectorized integrity check) instead of multi-file WAL; extends MCP with **AI conversation search/read tools** and **one-click Settings client configuration** |
+| [**oil-oil/oil-find**](https://github.com/oil-oil/oil-find)<br>by Lin Zhihuang (MIT) | Compact ~46 B/entry SoA index, `getattrlistbulk` scanning, APFS dual-device & FSEvents live syncing, native AppKit foundation | **2×–15× faster** hot search (64B NEON + fused C scoring + O(N) bucket sort + SWAR/SplitMix64 hash), **28× faster** cold Pinyin first-search (compiled 20,992-Han table), **3-layer Semantic App Search & Custom Aliases**, explicit Asc/Desc sorting, draggable Hybrid Preview Pane (`⌘P`) with 1-click Copy Path & session cache, clickable FooterBar, Frecency ranking, `⌘T`/`⌘E`/`⌘D` actions, O(1) `appVersion` + low-energy idle wakeups, and 4 more AI platforms (Antigravity, Harness, Cursor, OpenCode) |
+| [**joshua-wu/MacEverything**](https://github.com/joshua-wu/MacEverything) | Everything-style filters (`depth:`, `len:`, `parent:`, `ww:`, `wfn:`), live syntax highlighting + Ghost autocomplete, `F_NOCACHE` persistence, `__builtin_prefetch`, Unix Socket IPC + local MCP Server | Preserves **~46 B/entry RAM** (~16 MB for 350K files) instead of GB-scale Trigram inverted indices; preserves **single-file atomic persistence** (`UUID` + `O_EXCL` + vectorized validation) instead of multi-file WAL; adds **Semantic App Search**, **Preview Pane**, **AI chat MCP tools**, and **one-click Settings client setup** |
 
 - **License**: Released under the [**MIT License**](./LICENSE) (`Copyright (c) 2026 Betsy (mali20040111)` & `Copyright (c) 2026 Lin Zhihuang`).
 - **Maintained by**: **Betsy ([@mali20040111](https://github.com/mali20040111))** together with **Antigravity**.

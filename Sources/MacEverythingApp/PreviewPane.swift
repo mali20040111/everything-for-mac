@@ -338,10 +338,11 @@ final class PreviewPane: FlippedView {
         loader? { [weak self] project, messages in
             guard let self, self.isCurrent(token) else { return }
             if !project.isEmpty {
-                self.pathLabel.stringValue = Presentation.abbreviate(path: project, home: NSHomeDirectory())
-                self.pathLabel.toolTip = project
-                self.currentCopyablePath = project
-                self.copyPathButton.isHidden = false
+                let isPath = project.hasPrefix("/") || project.hasPrefix("~")
+                self.pathLabel.stringValue = isPath ? Presentation.abbreviate(path: project, home: NSHomeDirectory()) : project
+                self.pathLabel.toolTip = isPath ? project : nil
+                self.currentCopyablePath = isPath ? project : nil
+                self.copyPathButton.isHidden = !isPath
                 self.needsLayout = true
             }
             guard !messages.isEmpty else { return }

@@ -809,14 +809,27 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             guard let found = MultiSearcher.search(query, options: options, in: sources) else { throw SnapshotError.failed("Cannot search snapshot index") }
             diagnostics = query.diagnostics; present(SearchPresentation(found).supplement(hits, options: options), selection: selection); return
         }
-        if let store, !additionalSources.isEmpty, let found = MultiSearcher.search(Query.parse(searchField.text, store: store), options: options, in: [SearchSource(id: "startup", displayName: "", isOnline: true, store: store)] + additionalSources) {
-            diagnostics = found.query.diagnostics; present(SearchPresentation(found), selection: selection); return
+        func mergingSnapshotAppHits(_ base: SearchPresentation, query: Query, sources: [SearchSource]) -> SearchPresentation {
+            guard !query.isEmpty, !sources.isEmpty else { return base }
+            appSemanticIndex.rebuildSync(sources: sources)
+            let appHits = appSemanticIndex.search(query, options: options, sources: sources)
+            return appHits.isEmpty ? base : base.mergingAppHits(appHits, options: options)
+        }
+        if let store, !additionalSources.isEmpty {
+            let sources = [SearchSource(id: "startup", displayName: "", isOnline: true, store: store)] + additionalSources
+            let parsedQuery = Query.parse(searchField.text, store: store)
+            if let found = MultiSearcher.search(parsedQuery, options: options, in: sources) {
+                diagnostics = found.query.diagnostics
+                present(mergingSnapshotAppHits(SearchPresentation(found), query: parsedQuery, sources: sources), selection: selection)
+                return
+            }
         }
         let parsedQuery = Query.parse(searchField.text, store: store)
         guard let store, let found = Searcher.search(parsedQuery, options: options, in: store) else { throw SnapshotError.failed("Cannot search snapshot index") }
         diagnostics = parsedQuery.diagnostics
         snapshotNoAccess = state == "no-access"
-        present(found, selection: selection)
+        let source = SearchSource(id: "startup", displayName: "", isOnline: true, store: store)
+        present(mergingSnapshotAppHits(SearchPresentation(found), query: parsedQuery, sources: [source]), selection: selection)
         if state == "syntax" { toggleSyntax(true) }
         if state == "toast", let item = results.selectedItem { footer.showToast(.copiedPath, value: item.path, snapshot: true) }
         if state == "empty" {

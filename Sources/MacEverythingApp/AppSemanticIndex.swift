@@ -70,6 +70,11 @@ final class AppSemanticIndex {
         let terms: [AppSemanticTerm]
     }
 
+    private struct MetadataCacheKey: Hashable {
+        let sourceID: String
+        let path: String
+    }
+
     private struct CachedMetadata {
         let mtime: UInt32
         let metadata: AppBundleMetadata
@@ -94,7 +99,7 @@ final class AppSemanticIndex {
     private let refreshQueue = DispatchQueue(label: "com.mali.maceverything.appsemantic", qos: .utility)
     private let aliasStore: AppAliasStore
     private var records: [AppRecord] = []
-    private var metadataCache: [String: CachedMetadata] = [:]
+    private var metadataCache: [MetadataCacheKey: CachedMetadata] = [:]
     private var indexedSourceStates: [String: SourceAppState] = [:]
     private var lastFingerprint: [AppFingerprint] = []
     private var lastAliasRevision: UInt64 = 0
@@ -192,12 +197,13 @@ final class AppSemanticIndex {
 
         lock.lock()
         let previousCache = metadataCache
+        let previousStates = indexedSourceStates
         let previousFingerprint = lastFingerprint
         let previousAliasRev = lastAliasRevision
         let aliasRev = currentAliasRevision
         let wasBuilt = hasBuiltOnce
         // Skip rebuilding and notifying if unrelated files bumped store.version without changing any apps or aliases.
-        let sameStores = states.mapValues(\.storeID) == indexedSourceStates.mapValues(\.storeID)
+        let sameStores = states.mapValues(\.storeID) == previousStates.mapValues(\.storeID)
         if wasBuilt && sameStores && fingerprint == previousFingerprint && aliasRev == previousAliasRev {
             indexedSourceStates = states
             lock.unlock()
@@ -205,19 +211,21 @@ final class AppSemanticIndex {
         }
         lock.unlock()
 
-        var nextCache: [String: CachedMetadata] = [:]
+        var nextCache: [MetadataCacheKey: CachedMetadata] = [:]
         nextCache.reserveCapacity(fingerprint.count)
         var built: [AppRecord] = []
         built.reserveCapacity(fingerprint.count)
 
         for app in fingerprint {
+            let cacheKey = MetadataCacheKey(sourceID: app.sourceID, path: app.path)
+            let sameSourceStore = previousStates[app.sourceID]?.storeID == states[app.sourceID]?.storeID
             let meta: AppBundleMetadata
-            if sameStores, let cached = previousCache[app.path], cached.mtime == app.mtime {
+            if sameSourceStore, let cached = previousCache[cacheKey], cached.mtime == app.mtime {
                 meta = cached.metadata
             } else {
                 meta = metadataReader(app.path)
             }
-            nextCache[app.path] = CachedMetadata(mtime: app.mtime, metadata: meta)
+            nextCache[cacheKey] = CachedMetadata(mtime: app.mtime, metadata: meta)
 
             let userAliases = aliasStore.aliases(bundleID: meta.bundleID, path: app.path)
             let stem = app.name.lowercased().hasSuffix(".app") ? String(app.name.dropLast(4)) : app.name
@@ -267,6 +275,7 @@ final class AppSemanticIndex {
                           store.flags[i] & (SiftFlag.hidden | SiftFlag.inPackage) == 0,
                           let match = evaluate(query: query, record: record, pinyin: options.pinyin, now: now,
                                                matches: { matches($0, id) }),
+                          !isCancelled(),
                           store.path(id) == record.app.path else { continue }
                     hits.append(SupplementaryHit(sourceID: source.id, entryID: id, detail: match.detail,
                                                  highlights: match.highlights, thumbnail: false,
@@ -324,7 +333,7 @@ final class AppSemanticIndex {
         let highlightRanges: [NSRange]
     }
 
-    private func evaluate(query: Query, record: AppRecord, pinyin: Bool, now: UInt32, matches: (Int) -> Bool) -> EvalMatch? {
+    private func evaluate(query: Query, record: AppRecord, pinyin: Bool, now: UInt32, matches: (Int) -> Bool?) -> EvalMatch? {
         var ordinal = 0
         var bestSemanticMatch: TermMatch?
         var bestSemanticBase = Int32.min
@@ -335,7 +344,8 @@ final class AppSemanticIndex {
             var clauseBestSemantic: (match: TermMatch, base: Int32)?
 
             for atom in clause.alternatives {
-                let eval = evaluateAtom(atom, record: record, pinyin: pinyin, fileMatch: matches(ordinal))
+                guard let fileMatch = matches(ordinal) else { return nil }
+                let eval = evaluateAtom(atom, record: record, pinyin: pinyin, fileMatch: fileMatch)
                 ordinal += 1
                 if eval.matched {
                     clauseSatisfied = true

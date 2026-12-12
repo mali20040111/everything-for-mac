@@ -154,7 +154,7 @@ private let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "properties": [
                 "query": ["type": "string", "description": "Everything search query string"],
-                "kind": ["type": "string", "description": "Optional kind filter: folder, app, doc, image, video, audio, code, archive"],
+                "kind": ["type": "string", "description": "Optional kind filter: file, folder, app, doc, image, video, audio, code, archive (file excludes folders and apps)"],
                 "sort": ["type": "string", "description": "Optional sort order: relevance (default), modified, size, name"],
                 "limit": ["type": "integer", "description": "Maximum number of results to return (default 50, max 200)"]
             ],
@@ -167,7 +167,7 @@ private let toolDefinitions: [[String: Any]] = [
         "inputSchema": [
             "type": "object",
             "properties": [
-                "kind": ["type": "string", "description": "Optional kind filter: folder, app, doc, image, video, audio, code, archive"],
+                "kind": ["type": "string", "description": "Optional kind filter: file, folder, app, doc, image, video, audio, code, archive (file excludes folders and apps)"],
                 "limit": ["type": "integer", "description": "Maximum number of results to return (default 30, max 200)"]
             ]
         ]

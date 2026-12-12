@@ -228,8 +228,13 @@ final class LocalIPCServer {
         let limit = max(1, min(200, (params["limit"] as? Int) ?? (recentOnly ? 30 : 50)))
         var options = SearchOptions()
         options.pinyin = UserDefaults.standard.object(forKey: "pinyinEnabled") as? Bool ?? true
-        if let kindStr = params["kind"] as? String, !kindStr.isEmpty, let k = Query.kindValue(kindStr) {
-            options.kind = k
+        if let kindStr = params["kind"] as? String {
+            let normalizedKind = kindStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalizedKind == "file" || normalizedKind == "files" {
+                options.filter = .files
+            } else if !normalizedKind.isEmpty, let k = Query.kindValue(normalizedKind) {
+                options.kind = k
+            }
         }
         if let sortStr = params["sort"] as? String {
             switch sortStr.lowercased() {

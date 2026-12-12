@@ -374,4 +374,80 @@ final class AppSemanticSearchTests: XCTestCase {
         index.rebuildSync(sources: [source])
         XCTAssertEqual(onChangeCount, 1)
     }
+
+    func testMetadataCacheRemainsWarmAcrossUnchangedSourcesAndRefreshesReplacedStore() {
+        let startupStore1 = makeStore(root: "/Applications", specs: [
+            EntrySpec(name: "", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 0, mtime: 10),
+            EntrySpec(name: "Terminal.app", parent: 0, kind: 2, flags: SiftFlag.dir | SiftFlag.package, depth: 1, mtime: 10)
+        ])
+        let startupStore2 = makeStore(root: "/Applications", specs: [
+            EntrySpec(name: "", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 0, mtime: 10),
+            EntrySpec(name: "Terminal.app", parent: 0, kind: 2, flags: SiftFlag.dir | SiftFlag.package, depth: 1, mtime: 10)
+        ])
+        let externalStore = makeStore(root: "/Volumes/Drive", specs: [
+            EntrySpec(name: "", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 0, mtime: 20),
+            EntrySpec(name: "External.app", parent: 0, kind: 2, flags: SiftFlag.dir | SiftFlag.package, depth: 1, mtime: 20)
+        ])
+        let startup1 = SearchSource(id: "startup", displayName: "", isOnline: true, store: startupStore1)
+        let startup2 = SearchSource(id: "startup", displayName: "", isOnline: true, store: startupStore2)
+        let external = SearchSource(id: "external", displayName: "Drive", isOnline: true, store: externalStore)
+
+        var readsByPath: [String: Int] = [:]
+        let index = AppSemanticIndex(aliasStore: AppAliasStore(fileURL: nil)) { path in
+            readsByPath[path, default: 0] += 1
+            return AppBundleMetadata(bundleID: "test.\(readsByPath[path, default: 0])", localizedNames: ["Alias\(readsByPath[path, default: 0])"], keywords: [], category: nil, docTypeNames: [], docTypeExtensions: [], urlSchemes: [])
+        }
+
+        index.rebuildSync(sources: [startup1])
+        XCTAssertEqual(readsByPath["/Applications/Terminal.app"], 1)
+
+        // Mounting an external drive must not invalidate cached metadata for the unchanged startup store.
+        index.rebuildSync(sources: [startup1, external])
+        XCTAssertEqual(readsByPath["/Applications/Terminal.app"], 1)
+        XCTAssertEqual(readsByPath["/Volumes/Drive/External.app"], 1)
+
+        // Unmounting the external drive must also keep startup metadata cached.
+        index.rebuildSync(sources: [startup1])
+        XCTAssertEqual(readsByPath["/Applications/Terminal.app"], 1)
+
+        // Replacing the startup store itself must refresh metadata even with identical path and mtime.
+        index.rebuildSync(sources: [startup2])
+        XCTAssertEqual(readsByPath["/Applications/Terminal.app"], 2)
+        XCTAssertEqual(index.search(.parse("alias2"), options: .init(), sources: [startup2]).map(\.entryID), [1])
+    }
+
+    func testPredicateAbortAndTrailingSlashPathsMatchCoreWithoutInvertingNegations() throws {
+        let store = makeStore(root: "/Applications", specs: [
+            EntrySpec(name: "", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 0, mtime: 1),
+            EntrySpec(name: "Utilities", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 1, mtime: 1),
+            EntrySpec(name: "Terminal.app", parent: 1, kind: 2, flags: SiftFlag.dir | SiftFlag.package, depth: 2, mtime: 1)
+        ])
+        let source = SearchSource(id: "startup", displayName: "", isOnline: true, store: store)
+        let index = AppSemanticIndex(aliasStore: AppAliasStore(fileURL: nil)) { _ in
+            AppBundleMetadata(bundleID: "com.apple.Terminal", localizedNames: ["SuperShell"], keywords: [], category: nil, docTypeNames: [], docTypeExtensions: [], urlSchemes: [])
+        }
+        index.rebuildSync(sources: [source])
+
+        // Trailing-slash path filters must still match core results without building full descendant masks.
+        for pathFilter in ["Utilities/", "/Applications/Utilities/", "/Applications/", "Other/"] {
+            let core = try XCTUnwrap(Searcher.search(.parse("Terminal " + pathFilter), in: store))
+            let semantic = index.search(.parse("supershell " + pathFilter), options: .init(), sources: [source]).map(\.entryID)
+            XCTAssertEqual(semantic, core.items, pathFilter)
+        }
+
+        // Cancellation during predicate evaluation must abort instead of inverting a negated clause into a match.
+        var checks = 0
+        let cancelledHits = index.search(.parse("supershell !Other"), options: .init(), sources: [source], isCancelled: {
+            checks += 1
+            return checks >= 2
+        })
+        XCTAssertTrue(cancelledHits.isEmpty)
+
+        // withEntryPredicates itself must surface nil on cancellation.
+        let atoms = Query.parse("!Other").clauses.flatMap(\.alternatives)
+        let abortedResult = Searcher.withEntryPredicates(atoms, options: .init(), in: store, isCancelled: { true }) { matches in
+            matches(0, 2)
+        }
+        XCTAssertNil(abortedResult)
+    }
 }

@@ -224,18 +224,21 @@ private final class ScratchPool {
 
 public enum Searcher {
     /// Evaluate existing query atoms against captured entries under one read lock.
-    /// The callback is synchronous; predicate indexes correspond to the input atoms.
+    /// The callback is synchronous; predicate indexes correspond to the input atoms,
+    /// returning `nil` when evaluation aborts due to cancellation or regex timeout.
     public static func withEntryPredicates<T>(_ atoms: [Atom], options: SearchOptions = SearchOptions(), in store: IndexStore,
-                                              isCancelled: @escaping () -> Bool = { false }, _ body: ((Int, UInt32) -> Bool) -> T) -> T {
+                                              isCancelled: @escaping () -> Bool = { false }, _ body: ((Int, UInt32) -> Bool?) -> T) -> T {
         store.read {
             let query = Query(clauses: atoms.map { Clause(alternatives: [$0]) }, raw: "")
-            let plan = makePlan(query, store: store, pinyin: options.pinyin, preserveOrder: true)
+            let plan = makePlan(query, store: store, pinyin: options.pinyin, preserveOrder: true, buildIndexAccelerators: false)
             let scratch = ScratchPool.shared.acquire()
             defer { ScratchPool.shared.release(scratch) }
             return plan.atoms.withUnsafeBufferPointer { pointer in
                 body { ordinal, id in
-                    guard ordinal >= 0, ordinal < pointer.count, Int(id) < store.count, store.isLive(id), !isCancelled() else { return false }
-                    return matchHot(pointer.baseAddress!.advanced(by: ordinal), id: id, plan: plan, options: options, store: store, scratch: scratch, scoreNeeded: false, isCancelled: isCancelled).matched
+                    guard !isCancelled() else { return nil }
+                    guard ordinal >= 0, ordinal < pointer.count, Int(id) < store.count, store.isLive(id) else { return false }
+                    let outcome = matchHot(pointer.baseAddress!.advanced(by: ordinal), id: id, plan: plan, options: options, store: store, scratch: scratch, scoreNeeded: false, isCancelled: isCancelled)
+                    return outcome.aborted ? nil : outcome.matched
                 }
             }
         }
@@ -613,7 +616,7 @@ public enum Searcher {
         return SearchResult(store: store, query: query, options: options, items: ids, total: ids.count, sortedCount: ids.count, elapsedMs: (CFAbsoluteTimeGetCurrent() - started) * 1000, scores: [])
     }
 
-    private static func makePlan(_ query: Query, store: IndexStore, pinyin: Bool, preserveOrder: Bool = false) -> SearchPlan {
+    private static func makePlan(_ query: Query, store: IndexStore, pinyin: Bool, preserveOrder: Bool = false, buildIndexAccelerators: Bool = true) -> SearchPlan {
         let plan = SearchPlan()
         let rootComponents = store.rootPath.lowercased().split(separator: "/", omittingEmptySubsequences: false).map { Array($0.utf8) }
         let clauses = preserveOrder ? query.clauses : query.clauses.sorted(by: { !$0.alternatives.contains(where: { $0.negated }) && $1.alternatives.contains(where: { $0.negated }) })
@@ -637,7 +640,7 @@ public enum Searcher {
                     var normalized = c
                     if store.rootPath != "/" && c.count >= rootComponents.count && c.prefix(rootComponents.count).elementsEqual(rootComponents, by: { $0 == $1 }) { normalized = [[]] + c.dropFirst(rootComponents.count) }
                     hot.tag = .path; hot.components = plan.spans(normalized); hot.componentCount = normalized.count
-                    if normalized.count >= 2 && normalized.last!.isEmpty {
+                    if buildIndexAccelerators && normalized.count >= 2 && normalized.last!.isEmpty {
                         let built = plan.descendantMask(store: store, components: hot.components!, count: normalized.count)
                         hot.pathMask = built.mask; clauseEmptyMask = built.empty
                     }
@@ -674,7 +677,7 @@ public enum Searcher {
             }
             let count = plan.atoms.count - start
             plan.clauses.append(ClauseRange(start: start, count: count))
-            if count == 1 && !plan.atoms[start].negated {
+            if buildIndexAccelerators && count == 1 && !plan.atoms[start].negated {
                 let atom = plan.atoms[start]
                 switch atom.tag {
                 case .ext:
@@ -742,6 +745,8 @@ public enum Searcher {
                 allCoveredByFilter = false
             }
         }
+        plan.rootBytes = Array(store.rootPath.utf8)
+        guard buildIndexAccelerators else { return plan }
         plan.filterCoversAll = allCoveredByFilter && pathMasksUsed <= 1
         var drivers: [DriverNeedle]?, bestLength = 0
         for clause in query.clauses {
@@ -766,7 +771,6 @@ public enum Searcher {
             if let shortest = needles.map(\.bytes.count).min(), shortest > bestLength { drivers = needles; bestLength = shortest }
         }
         plan.drivers = drivers
-        plan.rootBytes = Array(store.rootPath.utf8)
         return plan
     }
 

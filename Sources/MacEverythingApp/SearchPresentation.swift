@@ -190,6 +190,8 @@ final class SearchPresentation {
         guard removedCount > 0 else { return nil }
         let copy = copyFiles()
         copy.supplementedRows = kept
+        copy.appOrder = nil
+        copy.rankedApps = []
         copy.frecencyPrefix = nil
         for (sourceID, bucket) in bySource {
             for id in bucket.ids { copy.details[sourceID]?.removeValue(forKey: id) }
@@ -407,7 +409,12 @@ final class SearchPresentation {
             }
             extra.sort(by: better); rows.append(contentsOf: extra)
             if options.sort != .relevance { rows.sort(by: better) }
-            result.supplementedRows = rows; result.hasExternalSupplements = true; return result
+            result.supplementedRows = rows
+            result.appOrder = nil
+            result.rankedApps = []
+            result.frecencyPrefix = nil
+            result.hasExternalSupplements = true
+            return result
         }
         return mergeLocked(0)
     }

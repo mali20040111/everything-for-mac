@@ -217,6 +217,71 @@ final class BugFixUITests: XCTestCase {
         XCTAssertFalse(server.isRunning)
     }
 
+    func testLocalIPCServerSupportsFilesKindFilter() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingIPCFiles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Editor.app"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("deck.pages"), withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try Data("all:".utf8).write(to: root.appendingPathComponent("Makefile"))
+
+        let config = IndexConfig(rootPath: root.path)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+        let source = SearchSource(id: "startup", displayName: "", isOnline: true, store: store)
+
+        let suite = "maceverything-ipcfiles-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "aiTopicsEnabled")
+        let manager = AITopicManager(defaults: defaults, url: root.appendingPathComponent("topics.sqlite"), locations: .init(home: root), detectProviders: { [] })
+        defer { manager.stop() }
+
+        let sockPath = "/tmp/ev-ipc-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(sockPath) }
+        let server = LocalIPCServer(socketPath: sockPath, sourcesProvider: { [source] }, topics: manager)
+        XCTAssertTrue(server.start())
+        defer { server.stop() }
+
+        func request(_ payload: [String: Any]) throws -> Set<String> {
+            let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            defer { Darwin.close(fd) }
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let bytes = Array(sockPath.utf8)
+            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: bytes.count + 1) { dst in
+                    for (i, b) in bytes.enumerated() { dst[i] = CChar(bitPattern: b) }
+                    dst[bytes.count] = 0
+                }
+            }
+            let addrLen = socklen_t(MemoryLayout.offset(of: \sockaddr_un.sun_path)! + bytes.count + 1)
+            let connected = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, addrLen) }
+            }
+            XCTAssertEqual(connected, 0)
+            var data = try JSONSerialization.data(withJSONObject: payload)
+            data.append(10)
+            _ = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress!, data.count) }
+            var buf = [UInt8](repeating: 0, count: 16_384)
+            let n = Darwin.read(fd, &buf, buf.count)
+            XCTAssertGreaterThan(n, 0)
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any])
+            XCTAssertEqual(reply["ok"] as? Bool, true)
+            let result = try XCTUnwrap(reply["result"] as? [String: Any])
+            let items = try XCTUnwrap(result["items"] as? [[String: Any]])
+            return Set(items.compactMap { $0["name"] as? String })
+        }
+
+        let expectedFiles: Set<String> = ["notes.txt", "Makefile", "deck.pages"]
+        XCTAssertEqual(try request(["method": "search_files", "params": ["query": "", "kind": "file"]]), expectedFiles)
+        XCTAssertEqual(try request(["method": "search_files", "params": ["query": "e", "kind": "files"]]), expectedFiles)
+        XCTAssertEqual(try request(["method": "recent_files", "params": ["kind": "file"]]), expectedFiles)
+    }
+
     func testAITopicFileWatcherIgnoresUnrelatedDirectoryFilesLikeSHM() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MacEverythingWatcher-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

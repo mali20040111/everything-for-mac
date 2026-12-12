@@ -65,23 +65,8 @@ struct AppBundleMetadata: Equatable {
 /// 2. Curated fallback aliases for popular ecosystem apps whose bundles omit metadata.
 /// 3. User-defined custom aliases from `AppAliasStore`.
 final class AppSemanticIndex {
-    struct AppRecord {
-        let sourceID: String
-        let sourceVersion: UInt64
-        let entryID: UInt32
-        let path: String
-        let lowerPath: String
-        let parentNameLower: String
-        let name: String
-        let lowerName: String
-        let stemLower: String
-        let stemPinyinFull: String
-        let stemPinyinInitials: String
-        let bundleID: String?
-        let mtime: UInt32
-        let depth: UInt8
-        let size: UInt64
-        let flags: UInt8
+    private struct AppRecord {
+        let app: AppFingerprint
         let terms: [AppSemanticTerm]
     }
 
@@ -93,8 +78,11 @@ final class AppSemanticIndex {
     private struct AppFingerprint: Equatable {
         let sourceID: String
         let entryID: UInt32
-        let mtime: UInt32
+        let path: String
         let name: String
+        let mtime: UInt32
+        let depth: UInt8
+        let flags: UInt8
     }
 
     private struct SourceAppState: Equatable {
@@ -182,20 +170,6 @@ final class AppSemanticIndex {
     }
 
     private func rebuild(sources: [SearchSource]) {
-        struct RawApp {
-            let sourceID: String
-            let sourceVersion: UInt64
-            let entryID: UInt32
-            let path: String
-            let name: String
-            let parentName: String
-            let mtime: UInt32
-            let depth: UInt8
-            let size: UInt64
-            let flags: UInt8
-        }
-
-        var rawApps: [RawApp] = []
         var fingerprint: [AppFingerprint] = []
         var states: [String: SourceAppState] = [:]
         for source in sources where source.isOnline {
@@ -210,23 +184,8 @@ final class AppSemanticIndex {
                     let id = UInt32(i)
                     let path = s.path(id)
                     if f & SiftFlag.noise != 0 && !Self.isStandardAppLocation(path) { continue }
-                    let name = s.name(id)
-                    let parentID = s.parent[i]
-                    let parentName = parentID == 0 ? "" : s.name(parentID)
-                    let mtime = s.mtime[i]
-                    fingerprint.append(AppFingerprint(sourceID: source.id, entryID: id, mtime: mtime, name: name))
-                    rawApps.append(RawApp(
-                        sourceID: source.id,
-                        sourceVersion: s.version,
-                        entryID: id,
-                        path: path,
-                        name: name,
-                        parentName: parentName,
-                        mtime: mtime,
-                        depth: s.depth[i],
-                        size: s.size(id),
-                        flags: f
-                    ))
+                    fingerprint.append(AppFingerprint(sourceID: source.id, entryID: id, path: path,
+                                                      name: s.name(id), mtime: s.mtime[i], depth: s.depth[i], flags: f))
                 }
             }
         }
@@ -238,7 +197,8 @@ final class AppSemanticIndex {
         let aliasRev = currentAliasRevision
         let wasBuilt = hasBuiltOnce
         // Skip rebuilding and notifying if unrelated files bumped store.version without changing any apps or aliases.
-        if wasBuilt && fingerprint == previousFingerprint && aliasRev == previousAliasRev {
+        let sameStores = states.mapValues(\.storeID) == indexedSourceStates.mapValues(\.storeID)
+        if wasBuilt && sameStores && fingerprint == previousFingerprint && aliasRev == previousAliasRev {
             indexedSourceStates = states
             lock.unlock()
             return
@@ -246,13 +206,13 @@ final class AppSemanticIndex {
         lock.unlock()
 
         var nextCache: [String: CachedMetadata] = [:]
-        nextCache.reserveCapacity(rawApps.count)
+        nextCache.reserveCapacity(fingerprint.count)
         var built: [AppRecord] = []
-        built.reserveCapacity(rawApps.count)
+        built.reserveCapacity(fingerprint.count)
 
-        for app in rawApps {
+        for app in fingerprint {
             let meta: AppBundleMetadata
-            if let cached = previousCache[app.path], cached.mtime == app.mtime {
+            if sameStores, let cached = previousCache[app.path], cached.mtime == app.mtime {
                 meta = cached.metadata
             } else {
                 meta = metadataReader(app.path)
@@ -264,37 +224,7 @@ final class AppSemanticIndex {
             let terms = Self.buildTerms(stem: stem, metadata: meta, userAliases: userAliases)
             guard !terms.isEmpty else { continue }
 
-            let stemLower = stem.precomposedStringWithCanonicalMapping.lowercased()
-            var stemPyFull = ""
-            var stemPyInit = ""
-            let stemUTF8 = Array(stemLower.utf8)
-            if stemUTF8.contains(where: { $0 >= 128 }) {
-                var full: [UInt8] = [], initials: [UInt8] = []
-                if stemUTF8.withUnsafeBufferPointer({ Pinyin.shared.keys(for: $0, full: &full, initials: &initials) }) {
-                    stemPyFull = String(decoding: full, as: UTF8.self)
-                    stemPyInit = String(decoding: initials, as: UTF8.self)
-                }
-            }
-
-            built.append(AppRecord(
-                sourceID: app.sourceID,
-                sourceVersion: app.sourceVersion,
-                entryID: app.entryID,
-                path: app.path,
-                lowerPath: app.path.precomposedStringWithCanonicalMapping.lowercased(),
-                parentNameLower: app.parentName.precomposedStringWithCanonicalMapping.lowercased(),
-                name: app.name,
-                lowerName: app.name.precomposedStringWithCanonicalMapping.lowercased(),
-                stemLower: stemLower,
-                stemPinyinFull: stemPyFull,
-                stemPinyinInitials: stemPyInit,
-                bundleID: meta.bundleID,
-                mtime: app.mtime,
-                depth: app.depth,
-                size: app.size,
-                flags: app.flags,
-                terms: terms
-            ))
+            built.append(AppRecord(app: app, terms: terms))
         }
 
         lock.lock()
@@ -313,41 +243,36 @@ final class AppSemanticIndex {
     }
 
     /// Searches indexed applications against a parsed `Query` and returns scored `SupplementaryHit`s.
-    /// Runs synchronously in < 0.1ms (typically 100-400 installed apps).
-    func search(_ query: Query, options: SearchOptions, sources: [SearchSource]) -> [SupplementaryHit] {
-        guard !query.isEmpty else { return [] }
-        guard options.filter.includes(2) else { return [] }
-        guard Self.queryMayMatchApps(query) else { return [] }
-
+    func search(_ query: Query, options: SearchOptions, sources: [SearchSource],
+                isCancelled: @escaping () -> Bool = { false }) -> [SupplementaryHit] {
+        guard !query.isEmpty, options.filter.includes(2), Self.queryMayMatchApps(query) else { return [] }
         lock.lock()
         let snapshot = records
+        let states = indexedSourceStates
         lock.unlock()
         guard !snapshot.isEmpty else { return [] }
 
-        let sourcesByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
-        let now = UInt32(max(0, Int(Date().timeIntervalSince1970)))
+        let atoms = query.clauses.flatMap(\.alternatives)
+        let now = UInt32(clamping: Int(Date().timeIntervalSince1970))
         var hits: [SupplementaryHit] = []
-
-        for record in snapshot {
-            guard let source = sourcesByID[record.sourceID], source.isOnline else { continue }
-            guard let match = evaluate(query: query, record: record, pinyin: options.pinyin, now: now) else { continue }
-            // Validate against live store directly so unrelated FSEvents version bumps never drop valid apps or flicker UI.
-            let liveVersion: UInt64? = source.store.read {
-                let s = source.store
-                let idx = Int(record.entryID)
-                guard idx < s.count, s.isLive(record.entryID), s.kind[idx] == 2, s.name(record.entryID) == record.name else { return nil }
-                return s.version
+        for source in sources where source.isOnline {
+            let store = source.store
+            guard states[source.id]?.storeID == ObjectIdentifier(store) else { continue }
+            // Share the core's byte, path, ancestor and metadata semantics under a single read lock.
+            Searcher.withEntryPredicates(atoms, options: options, in: store, isCancelled: isCancelled) { matches in
+                for record in snapshot where record.app.sourceID == source.id {
+                    if isCancelled() { return }
+                    let id = record.app.entryID, i = Int(id)
+                    guard i < store.count, store.isLive(id), store.kind[i] == 2,
+                          store.flags[i] & (SiftFlag.hidden | SiftFlag.inPackage) == 0,
+                          let match = evaluate(query: query, record: record, pinyin: options.pinyin, now: now,
+                                               matches: { matches($0, id) }),
+                          store.path(id) == record.app.path else { continue }
+                    hits.append(SupplementaryHit(sourceID: source.id, entryID: id, detail: match.detail,
+                                                 highlights: match.highlights, thumbnail: false,
+                                                 sourceVersion: store.version, relevance: match.score))
+                }
             }
-            guard let liveVersion else { continue }
-            hits.append(SupplementaryHit(
-                sourceID: record.sourceID,
-                entryID: record.entryID,
-                detail: match.detail,
-                highlights: match.highlights,
-                thumbnail: false,
-                sourceVersion: liveVersion,
-                relevance: match.score
-            ))
         }
         return hits
     }
@@ -399,7 +324,8 @@ final class AppSemanticIndex {
         let highlightRanges: [NSRange]
     }
 
-    private func evaluate(query: Query, record: AppRecord, pinyin: Bool, now: UInt32) -> EvalMatch? {
+    private func evaluate(query: Query, record: AppRecord, pinyin: Bool, now: UInt32, matches: (Int) -> Bool) -> EvalMatch? {
+        var ordinal = 0
         var bestSemanticMatch: TermMatch?
         var bestSemanticBase = Int32.min
         var semanticMatchedAnyClause = false
@@ -409,7 +335,8 @@ final class AppSemanticIndex {
             var clauseBestSemantic: (match: TermMatch, base: Int32)?
 
             for atom in clause.alternatives {
-                let eval = evaluateAtom(atom, record: record, pinyin: pinyin)
+                let eval = evaluateAtom(atom, record: record, pinyin: pinyin, fileMatch: matches(ordinal))
+                ordinal += 1
                 if eval.matched {
                     clauseSatisfied = true
                     if !atom.negated, let sem = eval.semantic {
@@ -434,117 +361,47 @@ final class AppSemanticIndex {
 
         // Compute final relevance score on the exact same scale as CMacEverything's score_meta.
         var score = bestSemanticBase
-        if (record.flags & SiftFlag.userArea) != 0 && (record.flags & (SiftFlag.noise | SiftFlag.inPackage | SiftFlag.hidden)) == 0 {
+        if (record.app.flags & SiftFlag.userArea) != 0 && (record.app.flags & (SiftFlag.noise | SiftFlag.inPackage | SiftFlag.hidden)) == 0 {
             score += 60
         }
         score += 150 // kind == 2 app bonus
-        let age = now > record.mtime ? now - record.mtime : 0
+        let age = now > record.app.mtime ? now - record.app.mtime : 0
         if age <= 86_400 { score += 60 }
         else if age <= 604_800 { score += 45 }
         else if age <= 2_592_000 { score += 30 }
         else if age <= 31_536_000 { score += 10 }
-        score -= Int32(5 * min(Int(record.depth), 16))
+        score -= Int32(5 * min(Int(record.app.depth), 16))
 
         return EvalMatch(score: score, detail: best.term.display, highlights: best.highlightRanges)
     }
 
-    private func evaluateAtom(_ atom: Atom, record: AppRecord, pinyin: Bool) -> (matched: Bool, semantic: (match: TermMatch, base: Int32)?) {
-        let positive: Bool
-        var semantic: (match: TermMatch, base: Int32)?
-
+    private func evaluateAtom(_ atom: Atom, record: AppRecord, pinyin: Bool, fileMatch: Bool)
+        -> (matched: Bool, semantic: (match: TermMatch, base: Int32)?) {
+        // Only name-like atoms can gain a match from an alias. Negate after combining both results.
+        let needle: [UInt8]
+        var wholeWord = false, wholeName = false, suppressKeywordDuplicate = false
         switch atom.matcher {
-        case .name(let needle, let cs):
-            let q = String(decoding: needle, as: UTF8.self)
-            let nameMatched = matchesFilename(q, caseSensitive: cs, record: record, pinyin: pinyin)
-            let semMatch = cs ? nil : bestTermMatch(query: q, record: record, pinyin: pinyin, wholeWordOnly: false, wholeNameOnly: false)
-            positive = nameMatched || semMatch != nil
-            if let semMatch, !nameMatched || semMatch.term.tier == .localizedName || semMatch.term.tier == .userAlias {
-                semantic = (semMatch, baseScore(for: semMatch))
-            }
-        case .fileName(let needle):
-            let q = String(decoding: needle, as: UTF8.self)
-            let nameMatched = matchesFilename(q, caseSensitive: false, record: record, pinyin: pinyin)
-            let semMatch = bestTermMatch(query: q, record: record, pinyin: pinyin, wholeWordOnly: false, wholeNameOnly: false)
-            positive = nameMatched || semMatch != nil
-            if let semMatch { semantic = (semMatch, baseScore(for: semMatch)) }
-        case .kindName(let k, let needle):
-            if k != 2 { positive = false }
-            else {
-                let q = String(decoding: needle, as: UTF8.self)
-                let nameMatched = matchesFilename(q, caseSensitive: false, record: record, pinyin: pinyin)
-                let semMatch = bestTermMatch(query: q, record: record, pinyin: pinyin, wholeWordOnly: false, wholeNameOnly: false)
-                positive = nameMatched || semMatch != nil
-                if let semMatch { semantic = (semMatch, baseScore(for: semMatch)) }
-            }
-        case .wholeWord(let needle):
-            let q = String(decoding: needle, as: UTF8.self)
-            let nameMatched = matchesWholeWord(q, in: record.stemLower) || matchesWholeWord(q, in: record.lowerName)
-            let semMatch = bestTermMatch(query: q, record: record, pinyin: pinyin, wholeWordOnly: true, wholeNameOnly: false)
-            positive = nameMatched || semMatch != nil
-            if let semMatch { semantic = (semMatch, baseScore(for: semMatch)) }
-        case .wholeName(let needle):
-            let q = String(decoding: needle, as: UTF8.self)
-            let nameMatched = record.lowerName == q || record.stemLower == q
-            let semMatch = bestTermMatch(query: q, record: record, pinyin: pinyin, wholeWordOnly: false, wholeNameOnly: true)
-            positive = nameMatched || semMatch != nil
-            if let semMatch { semantic = (semMatch, baseScore(for: semMatch)) }
-        case .kind(let k):
-            positive = (k == 2)
-        case .filesOnly:
-            positive = true
-        case .foldersOnly, .folderName, .noExtension:
-            positive = false
-        case .ext(let keys):
-            positive = keys.contains(Self.appExtensionKey)
-        case .path(let components):
-            positive = matchesPathComponents(components, lowerPath: record.lowerPath)
-        case .parent(let needle):
-            let q = String(decoding: needle, as: UTF8.self)
-            positive = !q.isEmpty && record.parentNameLower.contains(q)
-        case .size(let range):
-            positive = range.contains(record.size)
-        case .modified(let range):
-            positive = range.contains(record.mtime)
-        case .depth(let range):
-            positive = range.contains(record.depth)
-        case .nameLength(let range):
-            positive = range.contains(record.name.count)
-        case .glob(let pattern, let onPath):
-            let pat = String(decoding: pattern, as: UTF8.self)
-            positive = Self.globMatch(pattern: pat, text: onPath ? record.lowerPath : record.lowerName)
-        case .regex(let regex, let onPath):
-            let target = onPath ? record.path : record.name
-            let range = NSRange(location: 0, length: target.utf16.count)
-            positive = regex.firstMatch(in: target, range: range) != nil
+        case .name(let bytes, false):
+            needle = bytes
+            suppressKeywordDuplicate = fileMatch
+        case .fileName(let bytes), .kindName(2, let bytes):
+            needle = bytes
+        case .wholeWord(let bytes):
+            needle = bytes
+            wholeWord = true
+        case .wholeName(let bytes):
+            needle = bytes
+            wholeName = true
+        default:
+            return (atom.negated ? !fileMatch : fileMatch, nil)
         }
-
-        if atom.negated {
-            return (!positive, nil)
+        let term = bestTermMatch(query: String(decoding: needle, as: UTF8.self), record: record,
+                                 pinyin: pinyin, wholeWordOnly: wholeWord, wholeNameOnly: wholeName)
+        if atom.negated { return (!fileMatch && term == nil, nil) }
+        guard let term, !suppressKeywordDuplicate || term.term.tier != .keywordOrCategory else {
+            return (fileMatch, nil)
         }
-        return (positive, semantic)
-    }
-
-    private func matchesFilename(_ query: String, caseSensitive: Bool, record: AppRecord, pinyin: Bool) -> Bool {
-        guard !query.isEmpty else { return false }
-        if caseSensitive { return record.name.contains(query) }
-        if record.lowerName.contains(query) { return true }
-        if pinyin, !record.stemPinyinFull.isEmpty, query.utf8.allSatisfy({ $0 < 128 }) {
-            if record.stemPinyinFull.contains(query) || record.stemPinyinInitials.contains(query) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func matchesPathComponents(_ components: [[UInt8]], lowerPath: String) -> Bool {
-        let nonEmpty = components.filter { !$0.isEmpty }.map { String(decoding: $0, as: UTF8.self) }
-        guard !nonEmpty.isEmpty else { return true }
-        var searchStart = lowerPath.startIndex
-        for comp in nonEmpty {
-            guard let range = lowerPath.range(of: comp, range: searchStart..<lowerPath.endIndex) else { return false }
-            searchStart = range.upperBound
-        }
-        return true
+        return (true, (term, baseScore(for: term)))
     }
 
     private func matchesWholeWord(_ needle: String, in text: String) -> Bool {
@@ -675,19 +532,6 @@ final class AppSemanticIndex {
 
     private static func isWordSeparator(_ ch: Character) -> Bool {
         ch == " " || ch == "-" || ch == "_" || ch == "." || ch == "/" || ch == "(" || ch == ")" || ch == "·"
-    }
-
-    private static func globMatch(pattern: String, text: String) -> Bool {
-        let p = Array(pattern), s = Array(text)
-        var pi = 0, si = 0, star = -1, match = 0
-        while si < s.count {
-            if pi < p.count && (p[pi] == "?" || p[pi] == s[si]) { pi += 1; si += 1 }
-            else if pi < p.count && p[pi] == "*" { star = pi; match = si; pi += 1 }
-            else if star != -1 { pi = star + 1; match += 1; si = match }
-            else { return false }
-        }
-        while pi < p.count && p[pi] == "*" { pi += 1 }
-        return pi == p.count
     }
 
     static func isStandardAppLocation(_ path: String) -> Bool {

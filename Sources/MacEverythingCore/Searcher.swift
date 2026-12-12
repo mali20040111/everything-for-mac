@@ -551,8 +551,7 @@ public enum Searcher {
         cancelled.initialize(repeating: 0, count: workers)
         defer { cancelled.deallocate() }
         let customSort = options.sort != .relevance
-        // Files includes document packages even when their filesystem flag is a directory.
-        let excludeDirectories = !isFolders && options.filter != .files
+        // Both sort paths use kindMask. Document packages have the directory flag too.
         let effectiveOptions = customSort ? options : SearchOptions(sort: .modified, ascending: false)
         partials.withUnsafeMutableBufferPointer { outputs in
             DispatchQueue.concurrentPerform(iterations: workers) { worker in
@@ -587,7 +586,6 @@ public enum Searcher {
                             let f = store.flags[i]
                             if (f & forbidden) == 0 &&
                                (!requireUserArea || (f & SiftFlag.userArea) != 0) &&
-                               (!excludeDirectories || (f & SiftFlag.dir) == 0) &&
                                (kindMask & (1 << store.kind[i])) != 0 {
                                 pushTop(SiftRanked(id: UInt32(i), score: 0), limit: 200, heap: &localHeap, options: effectiveOptions, store: store)
                             }

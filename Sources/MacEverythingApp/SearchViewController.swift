@@ -640,7 +640,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         queue.async { [weak self] in
             guard let self, self.generation.current(token) else { return }
             let frecencyBoosts = shouldApplyFrecency ? self.frecency.allBoosts() : [:]
-            let appHits = sources.isEmpty ? [] : self.appSemanticIndex.search(query, options: options, sources: sources)
+            let appHits = sources.isEmpty ? [] : self.appSemanticIndex.search(query, options: options, sources: sources, isCancelled: cancelled)
             let found: SearchPresentation
             if sources.isEmpty { found = SearchPresentation(query: query, options: options, additionalOnly: additionalOnly) }
             else if sources.count == 1 && sources[0].id == "startup", let store {

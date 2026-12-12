@@ -782,7 +782,8 @@ public final class AITopicIndex {
                 topics.append(topic)
             }
             // Supplement literal matches with Pinyin title matches for ASCII queries.
-            if pinyin && !needles.isEmpty && topics.count < limit && needles.allSatisfy({ $0.allSatisfy { $0 < 128 } }) {
+            // A full literal page still needs one distinct Pinyin hit to determine hasMore.
+            if pinyin && !needles.isEmpty && needles.allSatisfy({ $0.allSatisfy { $0 < 128 } }) {
                 var matchedKeys = Set(topics.map(\.key))
                 let (pConditions, pBindings) = baseFilters()
                 let ps = try sql.prepare("SELECT t.session,t.provider,t.title,t.project,t.modified,t.desktop,t.transcript,t.archived,t.excerpt,t.id FROM topics t WHERE " + pConditions.joined(separator: " AND ") + " ORDER BY t.modified DESC,t.id")

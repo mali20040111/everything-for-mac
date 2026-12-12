@@ -82,6 +82,25 @@ final class ExtendedFilterTests: XCTestCase {
         XCTAssertEqual(store.name(try XCTUnwrap(nameDesc.items.first)), "very_long_filename_here.md")
     }
 
+    func testRecentDocumentPackagesSurviveCustomSort() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let documents: Set<String> = ["demo.pages", "demo.numbers", "demo.key"]
+        for name in documents.union(["demo.app", "folder"]) {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let config = IndexConfig(rootPath: root.path)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+        for sort: SortKey in [.relevance, .name, .modified, .size] {
+            for filter: SearchFilter in [.all, .files, .kind(3)] {
+                var options = SearchOptions(sort: sort)
+                options.filter = filter
+                let r = try XCTUnwrap(Searcher.search(Query.parse(""), options: options, in: store))
+                XCTAssertEqual(Set(r.items.map(store.name)), filter == .all ? documents.union(["demo.app"]) : documents)
+            }
+        }
+    }
+
     func testFilesTabAcrossSearchPathsAndCache() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let fm = FileManager.default

@@ -38,6 +38,21 @@ final class AITopicTests: XCTestCase {
         XCTAssertTrue(try index.search("cachedbeforebody").topics.isEmpty)
         XCTAssertEqual(try index.search("refreshedafterbody").topics.count, 1)
     }
+    func testFullLiteralPageReportsAdditionalPinyinMatch() throws {
+        let index = try AITopicIndex(url: directory().appendingPathComponent("index.sqlite"))
+        try index.upsert(AITopic(id: "a", provider: .codex, title: "zhongduan 终端", modified: 1))
+        XCTAssertFalse(try index.search("zhongduan", limit: 1).hasMore)
+        try index.upsert(AITopic(id: "b", provider: .codex, title: "终端", modified: 2))
+        let page = try index.search("zhongduan", limit: 1)
+        XCTAssertEqual(page.topics.map(\.id), ["a"])
+        XCTAssertTrue(page.hasMore)
+        XCTAssertTrue(try index.search("zhongduan", limit: 1).hasMore)
+        XCTAssertFalse(try index.search("zhongduan", limit: 1, pinyin: false).hasMore)
+        let all = try index.search("zhongduan", limit: 2)
+        XCTAssertEqual(all.topics.map(\.id), ["a", "b"])
+        XCTAssertFalse(all.hasMore)
+    }
+
     func testArchivedTopicsAreExcludedBeforePaginationAndStaleActionsAreRejected() throws {
         let root = try directory(), url = root.appendingPathComponent("index.sqlite")
         let index = try AITopicIndex(url: url)

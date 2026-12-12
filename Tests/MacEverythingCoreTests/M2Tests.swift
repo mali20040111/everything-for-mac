@@ -155,6 +155,28 @@ final class M2Tests: XCTestCase {
         let summary = updater.apply(f.changes(["fresh/a/b/leaf.txt"]), to: s)
         XCTAssertEqual(summary.scannedDirs, 1); try equalToScan(s, f)
     }
+    func testCoalescedDirectoryReplacementReconcilesOldChildren() throws {
+        let f = try Fixture(), store = try f.scan(), updater = IndexUpdater(config: f.config)
+        try f.move("src", "saved")
+        try f.move("docs", "src")
+        let moves = f.changes(["src", "saved", "docs", "src"],
+                              flags: UInt32(kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemIsDir))
+        _ = updater.apply(moves, to: store)
+        try equalToScan(store, f)
+        let replay = updater.apply(moves, to: store)
+        XCTAssertEqual(replay.inserted + replay.removed, 0)
+        try equalToScan(store, f)
+
+        try f.remove("src")
+        try f.mkdir("src")
+        try f.file("src/another.txt")
+        let replacement = f.changes(["src"], flags: UInt32(kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemCreated))
+        _ = updater.apply(replacement, to: store)
+        try equalToScan(store, f)
+        let metadata = f.changes(["src"], flags: UInt32(kFSEventStreamEventFlagItemInodeMetaMod))
+        XCTAssertEqual(updater.apply(metadata, to: store).scannedDirs, 0)
+    }
+
     func testT26Reconcile() throws {
         let f = try Fixture(), s = try f.scan(), updater = IndexUpdater(config: f.config)
         try f.remove("src/deep"); try f.file("src/new.txt"); try f.file("src/a.swift", "larger content")

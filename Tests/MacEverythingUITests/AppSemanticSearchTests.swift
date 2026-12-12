@@ -286,6 +286,73 @@ final class AppSemanticSearchTests: XCTestCase {
         XCTAssertFalse(chatgptTerms.contains("浏览器"))
     }
 
+    func testSemanticFiltersUseCorePredicatesAndTrackReplacementStore() throws {
+        func source(_ parent: String) -> SearchSource {
+            let store = makeStore(root: "/Applications", specs: [
+                EntrySpec(name: "", parent: 0, kind: 1, flags: SiftFlag.dir, depth: 0, mtime: 1),
+                EntrySpec(name: parent, parent: 0, kind: 1, flags: SiftFlag.dir, depth: 1, mtime: 1),
+                EntrySpec(name: "终端.app", parent: 1, kind: 2, flags: SiftFlag.dir | SiftFlag.package, depth: 2, mtime: 1)
+            ])
+            return SearchSource(id: "startup", displayName: "", isOnline: true, store: store)
+        }
+        let index = AppSemanticIndex(aliasStore: AppAliasStore(fileURL: nil)) { _ in
+            AppBundleMetadata(bundleID: "test.shell", localizedNames: ["SuperShell"], keywords: [], category: nil,
+                              docTypeNames: [], docTypeExtensions: [], urlSchemes: [])
+        }
+        let first = source("Utilities"), second = source("Other")
+        func hits(_ source: SearchSource, _ filters: String) -> [UInt32] {
+            index.search(.parse("supershell " + filters), options: .init(), sources: [source]).map(\.entryID)
+        }
+        index.rebuildSync(sources: [first])
+        XCTAssertEqual(hits(first, "parent:Utilities"), [2])
+        for filter in ["parent:Util", "parent:Utilities", "len:6", "len:10", "!Utilities", "!Applications",
+                       "parent:Other|len:10", "!parent:Utilities", "Utilities/", "Other/", "*.app", "!len:6"] {
+            let core = try XCTUnwrap(Searcher.search(.parse("终端 " + filter), in: first.store))
+            XCTAssertEqual(hits(first, filter), core.items, filter)
+        }
+        XCTAssertTrue(hits(second, "").isEmpty)
+        index.rebuildSync(sources: [second])
+        XCTAssertTrue(hits(second, "parent:Utilities").isEmpty)
+        XCTAssertEqual(hits(second, "parent:Other"), [2])
+    }
+
+    func testSemanticPromotionAcrossRankingBoundaries() throws {
+        let doc = EntrySpec(name: "aa.md", parent: 0, kind: 3, flags: 0, depth: 1, mtime: 1)
+        let app = EntrySpec(name: "VeryLongUnrelatedFileWithaaSuffix.app", parent: 0, kind: 2,
+                            flags: SiftFlag.package | SiftFlag.dir, depth: 1, mtime: 1)
+        for count in [2_000, 2_001, 200_000, 200_001] {
+            let store = makeStore(specs: [standardSpecs()[0], app] + Array(repeating: doc, count: count - 1))
+            let base = try XCTUnwrap(Searcher.search(.parse("aa"), in: store))
+            let hit = SupplementaryHit(sourceID: "startup", entryID: 1, detail: "AA", relevance: 1140)
+            let merged = SearchPresentation(base).mergingAppHits([hit, hit], options: .init())
+            XCTAssertEqual(merged.count, count)
+            XCTAssertEqual(merged.sortedCount, base.sortedCount)
+            XCTAssertEqual(merged.row(0)?.id, 1)
+            XCTAssertEqual(merged.index(sourceID: "startup", store: store, id: 1, path: ""), 0)
+            XCTAssertEqual(merged.detail(at: 0)?.detail, "AA")
+            XCTAssertEqual((1..<count).compactMap { merged.row($0)?.id }, base.items.filter { $0 != 1 })
+        }
+    }
+
+    func testSemanticMergePreservesSourceIdentityAndMixedScores() throws {
+        let sources = ["left", "right"].map { SearchSource(id: $0, displayName: "", isOnline: true, store: makeStore(specs: standardSpecs())) }
+        let base = try XCTUnwrap(MultiSearcher.search(.parse("ghostty"), in: sources))
+        let hits = [SupplementaryHit(sourceID: "right", entryID: 6, detail: "winner", relevance: 1600),
+                    SupplementaryHit(sourceID: "left", entryID: 5, detail: "new", relevance: 1450),
+                    SupplementaryHit(sourceID: "left", entryID: 7, detail: "stale", sourceVersion: 999, relevance: 2000)]
+        let merged = SearchPresentation(base).mergingAppHits(hits, options: .init())
+        XCTAssertEqual(merged.count, 3)
+        let topic = AdditionalSearchItem(id: "x", title: "test", detail: "", location: "", modified: Date(),
+                                         icon: NSImage(), relevance: 1500, actions: [])
+        let mixed = merged.including([topic], options: .init())
+        XCTAssertEqual(mixed.row(0)?.source.id, "right")
+        XCTAssertEqual(mixed.additional(at: 1)?.id, "x")
+        XCTAssertEqual(mixed.row(2)?.id, 5)
+        XCTAssertEqual(mixed.index(sourceID: "left", store: sources[0].store, id: 6, path: ""), 3)
+        XCTAssertEqual(mixed.row(3)?.source.id, "left")
+        XCTAssertFalse(merged.sameRows(as: SearchPresentation(base)))
+    }
+
     func testUnrelatedStoreVersionBumpDoesNotDropAppsOrFireOnChange() {
         let store = makeStore(specs: standardSpecs())
         let source = SearchSource(id: "startup", displayName: "", isOnline: true, store: store)

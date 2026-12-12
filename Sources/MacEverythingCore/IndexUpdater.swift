@@ -216,7 +216,15 @@ public final class IndexUpdater {
                     if let i = store.lookup(parent: p, name: name) {
                         let n = update(i, name: name, attrs: attrs); changed = true
                         if n != i { summary.inserted += 1; sweep = true; if attrs.type == 1 { requests.append(ScanRequest(change: ordinal, end: path.count, reconcile: false)) } }
-                        else { summary.updated += 1 }
+                        else {
+                            summary.updated += 1
+                            // Coalesced moves can replace an entire directory at an existing path
+                            // without emitting any child events. Reconcile only structural changes.
+                            let structural = UInt32(kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved)
+                            if attrs.type == 1 && change.flags & structural != 0 {
+                                requests.append(ScanRequest(change: ordinal, end: path.count, reconcile: true))
+                            }
+                        }
                     } else {
                         _ = store.insert(parent: p, name: name, attrs: attrs); summary.inserted += 1; changed = true
                         if attrs.type == 1 { requests.append(ScanRequest(change: ordinal, end: path.count, reconcile: false)) }

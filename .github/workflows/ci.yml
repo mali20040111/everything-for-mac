@@ -20,7 +20,7 @@ jobs:
       - name: Build Swift app
         run: swift build
       - name: Check Debug launch isolation
-        run: python3 Tests/Scripts/test_debug_launch.py .build/debug/OilFind
+        run: python3 Tests/Scripts/test_debug_launch.py .build/debug/MacEverything
       - name: Test Swift app
         run: swift test
       - name: Check open core boundary
@@ -28,7 +28,7 @@ jobs:
       - name: Check packaged launch without developer resources
         run: |
           scripts/build-app.sh
-          python3 Tests/Scripts/test_packaged_launch.py "build/Oil Find.app"
+          python3 Tests/Scripts/test_packaged_launch.py "build/Everything.app"
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:

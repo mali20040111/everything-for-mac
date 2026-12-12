@@ -6,7 +6,7 @@
 *Zero Spotlight · ~46 B/entry RAM · 0.0% Idle CPU · Semantic App Aliases · Built-in Preview Pane · 7 AI Platforms · Local MCP Server.*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.6-2563eb?style=flat-square" alt="Release v1.0.6"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.7-2563eb?style=flat-square" alt="Release v1.0.7"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/memory-~46%20B%2Fentry-059669?style=flat-square" alt="~46 bytes/entry RAM">
   <img src="https://img.shields.io/badge/idle%20CPU-0.0%25-0d9488?style=flat-square" alt="0.0% idle CPU">
@@ -15,7 +15,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.6</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>Download v1.0.7</b></a>
   &nbsp;·&nbsp;
   <a href="./README.zh-CN.md">简体中文</a>
   &nbsp;·&nbsp;
@@ -91,6 +91,7 @@ Pure filename search misses apps whose disk name differs from how you think of t
 </p>
 
 ### 3. Real-Time Syntax Highlighting, Ghost Autocomplete & Extended Filters
+- **Files tab (new in v1.0.7)** excludes folders and apps. Pass `"kind": "file"` to `search_files` or `recent_files` in MCP for the same results.
 - **Undo-Safe Syntax Coloring** (`Sources/MacEverythingApp/SearchField.swift`): Highlights filters, values, quoted phrases, and logical operators (`|`, `!`) in real time without polluting `⌘Z` Undo history.
 - **Inline Ghost Autocomplete**: Predicts completions from saved queries, search history, and filter keywords — press `Tab` or end-of-line `→` to accept.
 - **Everything-Style Extended Syntax**: Category shorthands (`music:`, `audio:`, `video:`, `movie:`, `image:`, `pic:`, `photo:`, `doc:`, `document:`, `app:`, `application:`, `exe:`, `code:`, `archive:`, `zip:`, `dir:`, standalone or inline like `music:bach`) plus `file:`, `folder:`, `ext:`, `noext:`, `kind:`, `depth:`, `len:`, `parent:`, `ww:`, `wfn:`, `size:>=`/`<=`, `dm:`, `regex:`, `case:`, globs, and subtree paths.
@@ -209,7 +210,7 @@ Select **Files** to search across formats, including files with unknown or missi
 ## Installation & Build
 
 ### Option 1: Prebuilt Release (Recommended)
-1. Download **`Everything-v1.0.6-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
+1. Download **`Everything-v1.0.7-arm64.dmg`** (drag `Everything.app` to `Applications`) or `.zip` from [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest).
 2. Because this open-source build uses ad-hoc signing (not Apple-notarized), clear the quarantine attribute once if macOS warns on first launch:
    ```sh
    xattr -cr "/Applications/Everything.app"

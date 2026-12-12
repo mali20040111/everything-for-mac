@@ -6,7 +6,7 @@
 *不依赖 Spotlight · 仅 ~46 字节/条目内存 · 空闲 0.0% CPU · 三层应用语义搜索 · 内置混合预览窗格 · 7 大 AI 平台 · 本地 MCP Server。*
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.6-2563eb?style=flat-square" alt="Release v1.0.6"></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.7-2563eb?style=flat-square" alt="Release v1.0.7"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/内存占用-~46%20B%2F条目-059669?style=flat-square" alt="~46 字节/条目内存">
   <img src="https://img.shields.io/badge/空闲%20CPU-0.0%25-0d9488?style=flat-square" alt="空闲 0.0% CPU">
@@ -15,7 +15,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.6</b></a>
+  <a href="https://github.com/mali20040111/everything-for-mac/releases/latest"><b>下载 v1.0.7</b></a>
   &nbsp;·&nbsp;
   <a href="./README.md">English</a>
   &nbsp;·&nbsp;
@@ -91,6 +91,7 @@
 </p>
 
 ### 3. 搜索栏实时语法高亮、Ghost 补全与扩展过滤
+- **“文件”标签（v1.0.7 新增）** 排除文件夹和应用。MCP 的 `search_files` 和 `recent_files` 也支持传入 `"kind": "file"`。
 - **无损 Undo 栈的实时语法高亮**（`Sources/MacEverythingApp/SearchField.swift`）：实时区分着色过滤器（紫）、参数（蓝）、引号短语（橙）与逻辑符（红），不影响 `⌘Z` 撤销。
 - **行内 Ghost 灰字补全**：综合收藏查询、历史记录与语法关键字给出行内预测，按 `Tab` 或行尾 `→` 一键采纳。
 - **Everything 风格扩展语法**：支持全套分类快捷前缀（`music:`、`audio:`、`video:`、`movie:`、`image:`、`pic:`、`photo:`、`doc:`、`document:`、`app:`、`application:`、`exe:`、`code:`、`archive:`、`zip:`、`dir:`，支持单独筛选或接关键词如 `music:bach`），以及 `file:`、`folder:`、`ext:`、`noext:`、`kind:`、`depth:`、`len:`、`parent:`、`ww:`/`wholeword:`、`wfn:`/`wholefilename:`、`size:>=`/`<=`、`dm:`、`regex:`、`case:`、通配符与路径子树。
@@ -209,7 +210,7 @@
 ## 安装与源码构建
 
 ### 方式一：直接下载预编译 Release（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.6-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/mali20040111/everything-for-mac/releases/latest) 下载 **`Everything-v1.0.7-arm64.dmg`**（将 `Everything.app` 拖入 `Applications`）或 `.zip`。
 2. 本开源版本采用临时签名（未经 Apple 商业公证），首次打开若系统拦截，在终端执行一次：
    ```sh
    xattr -cr "/Applications/Everything.app"

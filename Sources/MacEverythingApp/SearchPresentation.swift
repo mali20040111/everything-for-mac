@@ -38,7 +38,7 @@ final class SearchPresentation {
 
     func matchesSearch(query: Query, options: SearchOptions, additionalOnly: Bool) -> Bool {
         guard submittedQuery.raw == query.raw, self.additionalOnly == additionalOnly, let previous = searchOptions else { return false }
-        return previous.kind == options.kind && previous.sort == options.sort && previous.ascending == options.ascending && previous.pinyin == options.pinyin
+        return previous == options
     }
 
     var query: Query { submittedQuery }
@@ -295,6 +295,7 @@ final class SearchPresentation {
                 if let version = hit.sourceVersion, sourceVersions[hit.sourceID] != version { continue }
                 guard let source = captured.first(where: { $0.id == hit.sourceID }),
                       Int(hit.entryID) < source.store.count && source.store.isLive(hit.entryID) else { continue }
+                guard options.filter.includes(source.store.kind[Int(hit.entryID)]) else { continue }
                 anyAccepted = true
                 result.details[source.id, default: [:]][hit.entryID] = hit
                 let hitScore = hit.relevance ?? 0
@@ -382,6 +383,7 @@ final class SearchPresentation {
             for hit in hits {
                 if let version = hit.sourceVersion, sourceVersions[hit.sourceID] != version { continue }
                 guard let source = captured.first(where: { $0.id == hit.sourceID }), Int(hit.entryID) < source.store.count && source.store.isLive(hit.entryID) else { continue }
+                guard options.filter.includes(source.store.kind[Int(hit.entryID)]) else { continue }
                 result.details[source.id, default: [:]][hit.entryID] = hit
                 if seen[source.id, default: []].insert(hit.entryID).inserted { extra.append((source, hit.entryID)) }
             }

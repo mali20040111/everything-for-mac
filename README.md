@@ -170,6 +170,8 @@ Open **Settings → AI Integration (MCP)** for one-click configuration, or point
 
 ## Search Syntax & Keyboard Shortcuts
 
+Select **Files** to search across formats, including files with unknown or missing extensions. This excludes folders, apps, and AI chats. From **All**, press Tab to select **Files** when no autocomplete suggestion is visible. The `file:` query still includes apps.
+
 ### Search Syntax
 | Input | Meaning |
 | --- | --- |

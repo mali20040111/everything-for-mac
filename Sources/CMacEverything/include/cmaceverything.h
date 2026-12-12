@@ -36,7 +36,7 @@ void sift_score_name_batch(const uint32_t *ids, size_t count,
 void sift_exclude_name_batch(const uint32_t *ids, size_t count,
                              const uint8_t *names, const uint32_t *name_off,
                              const uint32_t *parents, const uint8_t *flags,
-                             const uint8_t *kind, int filter_kind, const uint8_t *needle,
+                             const uint8_t *kind, uint16_t kind_mask, const uint8_t *needle,
                              size_t needle_len, int cs, int ancestors,
                              int root_matches, int32_t *scores);
 /* Batch scores distinguish ASCII misses from names needing alternate-key matching. */
@@ -49,7 +49,7 @@ typedef struct { uint32_t id; int32_t score; } SiftRanked;
 size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
                             const uint8_t *flags, const uint8_t *kind,
                             const uint8_t *depth, const uint32_t *mtime,
-                            uint32_t e0, uint32_t e1, int filter_kind,
+                            uint32_t e0, uint32_t e1, uint16_t kind_mask,
                             const uint8_t *needle, size_t nlen, int cs,
                             uint32_t now, SiftRanked *out, size_t cap,
                             uint32_t *resume, uint32_t *hist);
@@ -85,7 +85,7 @@ int sift_mark_descendant_dirs(uint32_t e0, uint32_t e1, const uint8_t *flags,
 void sift_propagate_mask(uint8_t *mask, const uint32_t *parents, size_t count);
 size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
                          const uint8_t *flags, const uint8_t *kind, const uint32_t *mtime,
-                         int require_user_area, int is_folders, int filter_kind,
+                         int require_user_area, uint16_t kind_mask,
                          uint32_t *out, size_t cap, int bounded);
 typedef struct {
     const char *name;

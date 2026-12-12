@@ -186,7 +186,7 @@ enum L10n {
         "search.failed": ("搜索暂时未完成，请重试。", "Search could not finish. Please try again."),
         "search.actionFailed": ("无法操作这个结果，请重新搜索后重试。", "This result is no longer available. Search again and try once more."),
         "placeholder": ("搜索文件、文件夹和应用", "Search files, folders and apps"),
-        "filter.all": ("全部", "All"), "filter.folder": ("文件夹", "Folders"),
+        "filter.all": ("全部", "All"), "filter.file": ("文件", "Files"), "filter.folder": ("文件夹", "Folders"),
         "filter.app": ("应用", "Apps"), "filter.document": ("文档", "Documents"),
         "filter.image": ("图片", "Images"), "filter.video": ("视频", "Videos"),
         "filter.audio": ("音频", "Audio"), "filter.code": ("代码", "Code"),

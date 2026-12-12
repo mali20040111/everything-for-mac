@@ -3,10 +3,30 @@ import os
 import CMacEverything
 
 public enum SortKey { case relevance, name, modified, size }
-public struct SearchOptions {
+public enum SearchFilter: Equatable {
+    case all, files, kind(UInt8)
+
+    // Keep aggregate filters independent of the persisted entry kinds.
+    static let allKinds: UInt16 = 0x1ff
+    var kindMask: UInt16 {
+        switch self {
+        case .all: return Self.allKinds
+        case .files: return Self.allKinds & ~((1 << 1) | (1 << 2))
+        case .kind(let value): return 1 << value
+        }
+    }
+
+    public func includes(_ kind: UInt8) -> Bool { kindMask & (1 << kind) != 0 }
+}
+
+public struct SearchOptions: Equatable {
     public var sort: SortKey = .relevance
     public var ascending: Bool = false
-    public var kind: UInt8? = nil
+    public var filter: SearchFilter = .all
+    public var kind: UInt8? {
+        get { if case .kind(let value) = filter { return value }; return nil }
+        set { filter = newValue.map(SearchFilter.kind) ?? .all }
+    }
     public var pinyin: Bool = true
     public init(sort: SortKey = .relevance, ascending: Bool = false, kind: UInt8? = nil, pinyin: Bool = true) {
         self.sort = sort; self.ascending = ascending; self.kind = kind; self.pinyin = pinyin
@@ -90,7 +110,7 @@ private final class SearchPlan {
     var regexes: [NSRegularExpression] = []
     var drivers: [DriverNeedle]?
     var rootBytes: [UInt8] = []
-    var allowedKinds: UInt16 = 0x1ff
+    var allowedKinds = SearchFilter.allKinds
     var requiredPath: UnsafePointer<UInt8>?
     var filterSpec = SiftFilterSpec()
     var filterCoversAll = false
@@ -100,7 +120,7 @@ private final class SearchPlan {
               clauses.allSatisfy({ $0.count == 1 }) else { return false }
         return atoms.dropFirst().allSatisfy { $0.negated && $0.tag == .name && $0.ascii }
     }
-    var hasFastFilter: Bool { allowedKinds != 0x1ff || requiredPath != nil }
+    var hasFastFilter: Bool { allowedKinds != SearchFilter.allKinds || requiredPath != nil }
     private var ownedBytes: [UnsafeMutablePointer<UInt8>] = []
     private var ownedSpans: [(UnsafeMutablePointer<SiftSpan>, Int)] = []
     private var ownedKeys: [UnsafeMutablePointer<UInt64>] = []
@@ -496,7 +516,7 @@ public enum Searcher {
 
     private static func canNarrow(_ query: Query, options: SearchOptions, store: IndexStore, previous: SearchResult) -> Bool {
         guard previous.store === store, previous.storeVersion == store.version,
-              previous.options.kind == options.kind, previous.options.pinyin == options.pinyin,
+              previous.options.filter == options.filter, previous.options.pinyin == options.pinyin,
               !previous.query.isEmpty, !previous.query.isTimeDependent,
               query.clauses.count >= previous.query.clauses.count else { return false }
         for i in previous.query.clauses.indices {
@@ -517,7 +537,7 @@ public enum Searcher {
     private static func recent(_ query: Query, options: SearchOptions, store: IndexStore, started: CFAbsoluteTime, isCancelled: () -> Bool) -> SearchResult? {
         let isApps = options.kind == 2, isFolders = options.kind == 1
         let requireUserArea = !isApps && store.homeIndex != UInt32.max
-        let filterKind: Int32 = options.kind.map(Int32.init) ?? -1
+        let kindMask = options.filter.kindMask & (isFolders ? UInt16.max : ~(1 << 1))
         let count = store.count - 1
         if count <= 0 {
             return SearchResult(store: store, query: query, options: options, items: [], total: 0, sortedCount: 0, elapsedMs: (CFAbsoluteTimeGetCurrent() - started) * 1000, scores: [])
@@ -531,7 +551,9 @@ public enum Searcher {
         cancelled.initialize(repeating: 0, count: workers)
         defer { cancelled.deallocate() }
         let customSort = options.sort != .relevance
-        let effectiveOptions = customSort ? options : SearchOptions(sort: .modified, ascending: false, kind: options.kind, pinyin: options.pinyin)
+        // Files includes document packages even when their filesystem flag is a directory.
+        let excludeDirectories = !isFolders && options.filter != .files
+        let effectiveOptions = customSort ? options : SearchOptions(sort: .modified, ascending: false)
         partials.withUnsafeMutableBufferPointer { outputs in
             DispatchQueue.concurrentPerform(iterations: workers) { worker in
                 var block = worker
@@ -548,13 +570,13 @@ public enum Searcher {
                         var cur = e0
                         while cur < e1 {
                             let end = min(cur + 4096, e1)
-                            let n = sift_recent_chunk(UInt32(cur), UInt32(end), store.flags, store.kind, store.mtime, 0, 0, 2, buf, 4096, 0)
+                            let n = sift_recent_chunk(UInt32(cur), UInt32(end), store.flags, store.kind, store.mtime, 0, kindMask, buf, 4096, 0)
                             if n > 0 { collected.append(contentsOf: UnsafeBufferPointer(start: buf, count: n)) }
                             cur = end
                         }
                         outputs[block] = collected
                     } else if !customSort {
-                        let n = sift_recent_chunk(UInt32(e0), UInt32(e1), store.flags, store.kind, store.mtime, requireUserArea ? 1 : 0, isFolders ? 1 : 0, filterKind, buf, 200, 1)
+                        let n = sift_recent_chunk(UInt32(e0), UInt32(e1), store.flags, store.kind, store.mtime, requireUserArea ? 1 : 0, kindMask, buf, 200, 1)
                         outputs[block] = Array(UnsafeBufferPointer(start: buf, count: n))
                     } else {
                         localHeap.removeAll(keepingCapacity: true)
@@ -565,8 +587,8 @@ public enum Searcher {
                             let f = store.flags[i]
                             if (f & forbidden) == 0 &&
                                (!requireUserArea || (f & SiftFlag.userArea) != 0) &&
-                               (isFolders ? (f & SiftFlag.dir) != 0 : (f & SiftFlag.dir) == 0) &&
-                               (filterKind < 0 || Int32(store.kind[i]) == filterKind) {
+                               (!excludeDirectories || (f & SiftFlag.dir) == 0) &&
+                               (kindMask & (1 << store.kind[i])) != 0 {
                                 pushTop(SiftRanked(id: UInt32(i), score: 0), limit: 200, heap: &localHeap, options: effectiveOptions, store: store)
                             }
                             i += 1
@@ -773,13 +795,13 @@ public enum Searcher {
                 // Fast path 1: fused single-pass C SIMD scan + filter + relevance score + histogram.
                 if simpleName && atoms.count == 1 && candidates == nil && plan.drivers != nil {
                     let atom = atoms[0]
-                    let filterKind: Int32 = options.kind.map(Int32.init) ?? -1
+                    let kindMask = options.filter.kindMask
                     let histPtr = bucketMode ? scratch.hist : nil
                     var resume = UInt32(e0), batch = 0
                     while resume < e1 {
                         if batch > 0 && isCancelled() { cancelled = true; return }
                         let count = sift_scan_score_name(store.names, store.nameOff, store.flags, store.kind, store.depth, store.mtime,
-                                                         resume, UInt32(e1), filterKind, atom.bytes, atom.length, atom.flag ? 1 : 0,
+                                                         resume, UInt32(e1), kindMask, atom.bytes, atom.length, atom.flag ? 1 : 0,
                                                          now, scratch.rankedOut, 4096, &resume, histPtr)
                         if count > 0 { scratch.ranked.append(contentsOf: UnsafeBufferPointer(start: scratch.rankedOut, count: count)) }
                         batch += 1
@@ -800,7 +822,7 @@ public enum Searcher {
                 }
                 // Fast path 2: fused C filter + metadata relevance score + histogram (kind:, ext:, size:, dm:, depth:, len:, src/, filesOnly, foldersOnly).
                 if candidates == nil && plan.drivers == nil && plan.filterCoversAll {
-                    let kindMask = options.kind.map { plan.allowedKinds & (1 << $0) } ?? plan.allowedKinds
+                    let kindMask = plan.allowedKinds & options.filter.kindMask
                     let scoreRel: Int32 = options.sort == .relevance ? 1 : 0
                     let histPtr = bucketMode ? scratch.hist : nil
                     var spec = plan.filterSpec
@@ -851,8 +873,8 @@ public enum Searcher {
                         }
                         start = end
                     }
-                } else if plan.hasFastFilter || options.kind != nil {
-                    let kindMask = options.kind.map { plan.allowedKinds & (1 << $0) } ?? plan.allowedKinds
+                } else if plan.hasFastFilter || options.filter != .all {
+                    let kindMask = plan.allowedKinds & options.filter.kindMask
                     var start = e0
                     while start < e1 {
                         if start > e0 && isCancelled() { cancelled = true; return }
@@ -949,7 +971,7 @@ public enum Searcher {
     }
 
     private static func scoreNameBatch(atoms: UnsafeBufferPointer<HotAtom>, clauses: UnsafeBufferPointer<ClauseRange>, candidates: [UInt32], plan: SearchPlan, options: SearchOptions, store: IndexStore, now: UInt32, scratch: SearchScratch, isCancelled: () -> Bool) -> Bool {
-        let atom = atoms[0], filterKind = options.kind.map(Int32.init) ?? -1
+        let atom = atoms[0], kindMask = options.filter.kindMask
         var batchStart = 0
         while batchStart < candidates.count {
             if batchStart > 0 && isCancelled() { return true }
@@ -959,12 +981,12 @@ public enum Searcher {
                 sift_score_name_batch(ids.baseAddress, ids.count, store.names, store.nameOff, store.flags, store.kind, store.depth, store.mtime, atom.bytes, atom.length, atom.flag ? 1 : 0, now, scratch.scoreOut)
                 for a in 1..<atoms.count {
                     let excluded = atoms[a]
-                    sift_exclude_name_batch(ids.baseAddress, ids.count, store.names, store.nameOff, store.parent, store.flags, store.kind, filterKind, excluded.bytes, excluded.length, excluded.flag ? 1 : 0, excluded.excludesAncestors ? 1 : 0, excluded.excludesRootAncestor ? 1 : 0, scratch.scoreOut)
+                    sift_exclude_name_batch(ids.baseAddress, ids.count, store.names, store.nameOff, store.parent, store.flags, store.kind, kindMask, excluded.bytes, excluded.length, excluded.flag ? 1 : 0, excluded.excludesAncestors ? 1 : 0, excluded.excludesRootAncestor ? 1 : 0, scratch.scoreOut)
                 }
                 for j in 0..<ids.count {
                     let id = ids[j], i = Int(id)
                     if store.flags[i] & SiftFlag.deleted != 0 { continue }
-                    if let kind = options.kind, store.kind[i] != kind { continue }
+                    if kindMask & (1 << store.kind[i]) == 0 { continue }
                     let score = scratch.scoreOut[j]
                     if score == MACEVERYTHING_SCORE_NO_MATCH { continue }
                     if score == MACEVERYTHING_SCORE_FALLBACK {
@@ -1061,7 +1083,7 @@ public enum Searcher {
     private static func evaluateHot(id: UInt32, atoms: UnsafePointer<HotAtom>, clauses: UnsafePointer<ClauseRange>, clauseCount: Int, plan: SearchPlan, options: SearchOptions, store: IndexStore, now: UInt32, scratch: SearchScratch, isCancelled: () -> Bool) -> SiftRanked? {
         let i = Int(id), flags = store.flags[i]
         if flags & SiftFlag.deleted != 0 { return nil }
-        if let kind = options.kind, store.kind[i] != kind { return nil }
+        if !options.filter.includes(store.kind[i]) { return nil }
         let scoreNeeded = options.sort == .relevance
         var baseSum = 0, baseCount = 0, needleLength = 0
         for c in 0..<clauseCount {

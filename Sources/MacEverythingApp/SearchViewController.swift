@@ -184,7 +184,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     }
     private func additionalStatusChanged() {
         guard isViewLoaded else { return }
-        if additionalSearchFailed, view.window?.isVisible == true, filters.additionalSelected || filters.options.kind == nil {
+        if additionalSearchFailed, view.window?.isVisible == true, filters.additionalSelected || filters.options.filter == .all {
             startSearch(preserveSelection: true)
             return
         }
@@ -199,7 +199,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
            let filtered = result.removingUnavailableAdditionalItems(using: provider, options: filters.options) {
             pruned = filtered
         } else { pruned = nil }
-        if !wasAdditionalSelected && !filters.additionalSelected && filters.options.kind != nil && pruned == nil {
+        if !wasAdditionalSelected && !filters.additionalSelected && filters.options.filter != .all && pruned == nil {
             if additionalSearchProvider?.isEnabled != true { additionalPending = false; refreshProgress() }
             return
         }
@@ -606,7 +606,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let initialVersions = Dictionary(uniqueKeysWithValues: sources.map { source in (source.id, source.store.read { source.store.version }) })
         let supplementary = additionalOnly ? nil : supplementaryProvider?.prepareSearch(query, options: options, sources: sources, isCancelled: cancelled)
         let additional = additionalSearchProvider.flatMap { provider in
-            provider.isEnabled && (additionalOnly || options.kind == nil) ? provider.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: cancelled) : nil
+            provider.isEnabled && (additionalOnly || options.filter == .all) ? provider.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: cancelled) : nil
         }
         additionalSearchFailed = false
         additionalPending = additional != nil && !passive
@@ -799,7 +799,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 files = hits.isEmpty ? SearchPresentation(found) : SearchPresentation(found).supplement(hits, options: options)
             } else { throw SnapshotError.failed("Cannot search snapshot index") }
             let began = CFAbsoluteTimeGetCurrent()
-            let items = additionalOnly || options.kind == nil ? try additionalSearchProvider?.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: { false })() ?? [] : []
+            let items = additionalOnly || options.filter == .all ? try additionalSearchProvider?.prepareSearch(query, isAdditionalTabOnly: additionalOnly, isCancelled: { false })() ?? [] : []
             diagnostics = query.diagnostics; present(files.including(items, options: options, elapsedMs: (CFAbsoluteTimeGetCurrent() - began) * 1000), selection: selection); return
         }
         if let store, let supplementaryProvider {
@@ -953,7 +953,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         case "w": hidePanel?(); return true
         case "q" where modifiers == .command: onQuit?(); return true
         case ",": onSettings?(); return true
-        case "1"..."9": filters.select((Int(key) ?? 1) - 1); return true
+        case "1"..."9": filters.selectShortcut(key); return true
         default: return false
         }
     }

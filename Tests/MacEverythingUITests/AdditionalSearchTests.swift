@@ -66,6 +66,43 @@ final class AdditionalSearchTests: XCTestCase {
         let store = IndexStore(scan: ScanOutput(buffers: [b], count: 2, homeIndex: .max, elapsed: 0, finishedAt: 0), config: IndexConfig(rootPath: "/generated"))
         return SearchSource(id: "fixture", displayName: "", isOnline: true, store: store)
     }
+    func testFilesTabOrderLanguageAndExistingShortcuts() throws {
+        _ = NSApplication.shared
+        let original = L10n.snapshotChinese
+        defer { L10n.snapshotChinese = original }
+        let bar = FilterBar(frame: NSRect(x: 0, y: 0, width: Theme.panelSize.width, height: 40))
+        bar.cycle(1)
+        for chinese in [true, false] {
+            L10n.snapshotChinese = chinese
+            bar.additionalTitle = chinese ? "AI 对话" : "AI Chats"
+            bar.localize()
+            bar.layoutSubtreeIfNeeded()
+            let buttons = bar.subviews.compactMap { $0 as? ChromeButton }
+            XCTAssertEqual(buttons.first(where: { $0.active })?.title, chinese ? "文件" : "Files")
+            for button in buttons {
+                XCTAssertGreaterThanOrEqual(button.frame.width, Theme.textWidth(button.title, font: button.font!))
+            }
+            for (left, right) in zip(buttons, buttons.dropFirst()) {
+                XCTAssertLessThan(left.frame.maxX, right.frame.minX)
+            }
+        }
+        bar.cycle(1)
+        XCTAssertEqual(bar.options.filter, .kind(1))
+        bar.cycle(-1)
+        XCTAssertEqual(bar.options.filter, .files)
+        bar.cycle(-1)
+        XCTAssertEqual(bar.options.filter, .all)
+        for digit in 1...9 {
+            bar.selectShortcut(String(digit))
+            XCTAssertEqual(bar.options.filter, digit == 1 ? .all : .kind(UInt8(digit - 1)))
+        }
+        bar.cycle(1)
+        XCTAssertTrue(bar.additionalSelected)
+        bar.cycle(1)
+        XCTAssertFalse(bar.additionalSelected)
+        XCTAssertEqual(bar.options.filter, .all)
+    }
+
     func testAllAndCategoryTabsShareOneCompleteResultListAndRevocationRemovesTopics() throws {
         _ = NSApplication.shared
         let provider = Provider(), controller = SearchViewController(snapshot: true), source = source()
@@ -76,6 +113,10 @@ final class AdditionalSearchTests: XCTestCase {
         let tab = try XCTUnwrap(controller.filters.subviews.compactMap { $0 as? NSButton }.first { $0.title == provider.title })
         XCTAssertTrue(tab.subviews.compactMap { $0 as? NSTextField }.allSatisfy { $0.stringValue == provider.title })
         XCTAssertNotNil(controller.results.result?.additional(at: 0))
+        controller.filters.cycle(1)
+        XCTAssertEqual(controller.filters.options.filter, .files)
+        XCTAssertTrue(eventually { controller.results.result?.count == 1 && controller.results.result?.hasAdditional == false })
+        XCTAssertEqual(controller.searchField.text, "shared")
         controller.filters.select(FilterBar.names.count)
         XCTAssertTrue(eventually { controller.results.result?.count == 150 })
         XCTAssertTrue(controller.footer.text.contains("150"))
@@ -83,7 +124,7 @@ final class AdditionalSearchTests: XCTestCase {
         controller.results.select(149)
         XCTAssertEqual(controller.results.selectedAdditional?.id, "0")
         XCTAssertNil(controller.results.selectedItem)
-        controller.filters.select(7)
+        controller.filters.selectShortcut("8")
         XCTAssertTrue(eventually { controller.results.result?.count == 1 && controller.results.result?.hasAdditional == false })
         controller.filters.select(0)
         XCTAssertTrue(eventually { controller.results.result?.count == 151 })
@@ -115,7 +156,7 @@ final class AdditionalSearchTests: XCTestCase {
         XCTAssertTrue(controller.handleKey(key(36)))
         XCTAssertTrue(eventually { dismissed == 1 }); XCTAssertEqual(provider.opened, 1)
         XCTAssertFalse(controller.handleKey(key(29, "0", .command)))
-        controller.filters.select(7)
+        controller.filters.selectShortcut("8")
         XCTAssertEqual(controller.results.result?.count ?? 0, 0)
         XCTAssertFalse(controller.results.result?.hasAdditional == true)
         controller.filters.select(FilterBar.names.count)
@@ -261,8 +302,8 @@ final class AdditionalSearchTests: XCTestCase {
         XCTAssertEqual(controller.footer.text, "Indexing topics...")
         XCTAssertEqual(provider.searches, beforeStatus)
 
-        // Switching to a file-only category tab must ignore background additional-provider data notifications.
-        controller.filters.select(7)
+        // Switching to Files must ignore background additional-provider data notifications.
+        controller.filters.select(1)
         XCTAssertTrue(eventually { controller.results.result?.count == 1 && controller.results.result?.row(0) != nil })
         let displayed = controller.results.result
         let searchesBeforeNotify = provider.searches

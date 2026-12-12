@@ -29,7 +29,7 @@ enum Snapshot {
         let appearance = values["--appearance"] ?? "light"
         guard ["light", "dark"].contains(appearance) else { throw SnapshotError.failed("Invalid appearance: \(appearance)") }
         let filter = values["--filter"] ?? "all"
-        guard let kind = (FilterBar.names + ["additional"]).firstIndex(of: filter) else { throw SnapshotError.failed("Invalid filter: \(filter)") }
+        guard let category = filter == "additional" ? SearchFilter.all : FilterBar.categories.first(where: { $0.name == filter })?.filter else { throw SnapshotError.failed("Invalid filter: \(filter)") }
         let sort = values["--sort"] ?? "relevance"
         let sorts: [String: SortKey] = ["relevance": .relevance, "name": .name, "modified": .modified, "size": .size]
         guard let key = sorts[sort], let selection = Int(values["--select"] ?? "0"), selection >= 0 else { throw SnapshotError.failed("Invalid sort or selected row") }
@@ -149,7 +149,9 @@ enum Snapshot {
         controller.view.appearance = panel.appearance
         controller.supplementaryProvider = appExtension?.supplementarySearchProvider
         controller.additionalSearchProvider = topicSearch
-        try controller.prepareSnapshot(state: state, query: values["--query"] ?? "readme", options: SearchOptions(sort: key, ascending: key == .name, kind: kind == 0 || filter == "additional" ? nil : UInt8(kind)), store: store, selection: selection, additionalSources: externalDrives.searchSources() + (appExtension?.searchSources() ?? []), additionalOnly: filter == "additional")
+        var options = SearchOptions(sort: key, ascending: key == .name)
+        options.filter = category
+        try controller.prepareSnapshot(state: state, query: values["--query"] ?? "readme", options: options, store: store, selection: selection, additionalSources: externalDrives.searchSources() + (appExtension?.searchSources() ?? []), additionalOnly: filter == "additional")
         if preview { controller.setPreviewPaneVisible(true) }
         let view = controller.view
         view.frame = NSRect(origin: .zero, size: preview ? NSSize(width: 1080, height: 620) : Theme.panelSize)

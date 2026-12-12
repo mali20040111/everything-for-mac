@@ -58,8 +58,7 @@ public final class SearchCache {
 
     private func matches(_ result: SearchResult, query: Query, options: SearchOptions, store: IndexStore) -> Bool {
         result.store === store && result.storeVersion == store.version && result.query.raw == query.raw &&
-        result.options.kind == options.kind && result.options.pinyin == options.pinyin &&
-        result.options.sort == options.sort && result.options.ascending == options.ascending
+        result.options == options
     }
 
     private func discardStale(store: IndexStore) {

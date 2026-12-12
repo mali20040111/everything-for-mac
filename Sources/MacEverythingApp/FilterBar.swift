@@ -2,7 +2,18 @@ import AppKit
 import MacEverythingCore
 
 final class FilterBar: FlippedView, NSMenuDelegate {
-    static let names = ["all", "folder", "app", "document", "image", "video", "audio", "code", "archive"]
+    // Display order can change without renumbering index kinds or keyboard shortcuts.
+    static let categories: [(name: String, filter: SearchFilter, shortcut: String?)] = [
+        ("all", .all, "1"), ("file", .files, nil), ("folder", .kind(1), "2"),
+        ("app", .kind(2), "3"), ("document", .kind(3), "4"), ("image", .kind(4), "5"),
+        ("video", .kind(5), "6"), ("audio", .kind(6), "7"), ("code", .kind(7), "8"),
+        ("archive", .kind(8), "9")
+    ]
+    static let names = categories.map(\.name)
+    private var selectedIndex: Int {
+        if additionalSelected { return Self.categories.count }
+        return Self.categories.firstIndex { $0.filter == options.filter } ?? 0
+    }
     private var buttons: [ChromeButton] = []
     private var buttonWidths: [CGFloat] = []
     private let capsule = TintPlate(radius: 13) { view in
@@ -55,7 +66,8 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         refresh(); needsLayout = true
     }
     private func refresh() {
-        for (i, button) in buttons.enumerated() { button.active = i == (additionalSelected ? Self.names.count : Int(options.kind ?? 0)) }
+        let index = selectedIndex
+        for (i, button) in buttons.enumerated() { button.active = i == index }
         let sortTitle = L10n.text("sort." + Self.sortName(options.sort))
         let changedSort = sortButton.title != sortTitle
         let symbolName: String
@@ -83,19 +95,22 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         laidOut = true; moveCapsule(animated: false)
     }
     private func moveCapsule(animated: Bool) {
-        let target = buttons[additionalSelected ? Self.names.count : Int(options.kind ?? 0)].frame
+        let target = buttons[selectedIndex].frame
         guard capsule.frame != target else { return }
         Theme.Motion.frame(capsule, to: target, using: animated && !Theme.Motion.reduced ? Theme.Motion.chip : nil)
     }
     func select(_ index: Int, notify: Bool = true) {
         guard !isHidden, isEnabled, index >= 0, index < Self.names.count + (additionalTitle == nil ? 0 : 1) else { return }
         additionalSelected = index == Self.names.count
-        options.kind = index == 0 || additionalSelected ? nil : UInt8(index)
+        options.filter = additionalSelected ? .all : Self.categories[index].filter
         if notify { onChange?() }
+    }
+    func selectShortcut(_ key: String) {
+        if let index = Self.categories.firstIndex(where: { $0.shortcut == key }) { select(index) }
     }
     func cycle(_ delta: Int) {
         let count = Self.names.count + (additionalTitle == nil ? 0 : 1)
-        select(((additionalSelected ? Self.names.count : Int(options.kind ?? 0)) + delta + count) % count)
+        select((selectedIndex + delta + count) % count)
     }
     private static let sortChoices: [(key: SortKey, ascending: Bool, l10nKey: String, separatorBefore: Bool)] = [
         (.relevance, false, "sort.relevance", false),

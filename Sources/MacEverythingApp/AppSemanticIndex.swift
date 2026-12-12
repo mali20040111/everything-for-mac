@@ -316,7 +316,7 @@ final class AppSemanticIndex {
     /// Runs synchronously in < 0.1ms (typically 100-400 installed apps).
     func search(_ query: Query, options: SearchOptions, sources: [SearchSource]) -> [SupplementaryHit] {
         guard !query.isEmpty else { return [] }
-        if let kind = options.kind, kind != 2 { return [] }
+        guard options.filter.includes(2) else { return [] }
         guard Self.queryMayMatchApps(query) else { return [] }
 
         lock.lock()

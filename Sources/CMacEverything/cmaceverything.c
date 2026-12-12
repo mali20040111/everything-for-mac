@@ -348,7 +348,7 @@ static inline uint64_t decode_size_c(uint32_t c) {
 size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
                             const uint8_t *flags, const uint8_t *kind,
                             const uint8_t *depth, const uint32_t *mtime,
-                            uint32_t e0, uint32_t e1, int filter_kind,
+                            uint32_t e0, uint32_t e1, uint16_t kind_mask,
                             const uint8_t *needle, size_t nlen, int cs,
                             uint32_t now, SiftRanked *out, size_t cap,
                             uint32_t *resume, uint32_t *hist) {
@@ -364,7 +364,7 @@ size_t sift_scan_score_name(const uint8_t *names, const uint32_t *name_off,
         size_t start = name_off[e], stop = name_off[e + 1];
         if (p + nlen <= stop) {
             uint8_t f = flags[e], k = kind[e];
-            if (!(f & 8) && (filter_kind < 0 || k == (uint8_t)filter_kind)) {
+            if (!(f & 8) && (kind_mask & (1u << k))) {
                 size_t len = stop - start;
                 int q = quality_from_pos(names + start, len, p - start, needle, nlen, cs);
                 int b = base[q] - (int)(2 * ((len > nlen && len - nlen < 64) ? len - nlen : (len > nlen ? 64 : 0)));
@@ -478,7 +478,7 @@ static inline int recent_better(uint32_t a, uint32_t b, const uint32_t *mtime) {
 }
 size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
                          const uint8_t *flags, const uint8_t *kind, const uint32_t *mtime,
-                         int require_user_area, int is_folders, int filter_kind,
+                         int require_user_area, uint16_t kind_mask,
                          uint32_t *out, size_t cap, int bounded) {
     size_t n = 0;
     uint32_t worst_mt = 0, worst_id = UINT32_MAX;
@@ -487,8 +487,7 @@ size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
         if (f & (0x08 | 0x10 | 0x20 | 0x04)) continue;
         if (require_user_area && !(f & 0x80)) continue;
         uint8_t k = kind[i];
-        if (!is_folders && k == 1) continue;
-        if (filter_kind >= 0 && k != (uint8_t)filter_kind) continue;
+        if (!(kind_mask & (1u << k))) continue;
         if (!bounded) {
             if (n < cap) out[n++] = i;
             continue;
@@ -522,13 +521,13 @@ size_t sift_recent_chunk(uint32_t e0, uint32_t e1,
 void sift_exclude_name_batch(const uint32_t *ids, size_t count,
                              const uint8_t *names, const uint32_t *name_off,
                              const uint32_t *parents, const uint8_t *flags,
-                             const uint8_t *kind, int filter_kind, const uint8_t *needle,
+                             const uint8_t *kind, uint16_t kind_mask, const uint8_t *needle,
                              size_t needle_len, int cs, int ancestors,
                              int root_matches, int32_t *scores) {
     for (size_t j = 0; j < count; j++) {
         if (scores[j] == MACEVERYTHING_SCORE_NO_MATCH) continue;
         uint32_t id = ids[j];
-        if ((flags[id] & 0x08) || (filter_kind >= 0 && kind[id] != filter_kind)) {
+        if ((flags[id] & 0x08) || !(kind_mask & (1u << kind[id]))) {
             scores[j] = MACEVERYTHING_SCORE_NO_MATCH;
             continue;
         }

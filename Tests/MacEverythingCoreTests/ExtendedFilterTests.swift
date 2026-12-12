@@ -82,6 +82,53 @@ final class ExtendedFilterTests: XCTestCase {
         XCTAssertEqual(store.name(try XCTUnwrap(nameDesc.items.first)), "very_long_filename_here.md")
     }
 
+    func testFilesTabAcrossSearchPathsAndCache() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        for folder in ["report-folder", "report.pages", "report.app", "报告目录", "报告.app"] {
+            try fm.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let regular: Set<String> = ["report", "report.unknown", "report.pdf", "report.zip", "report.swift"]
+        let files = regular.union(["report.pages"])
+        for name in regular.union(["报告.txt"]) { try Data().write(to: root.appendingPathComponent(name)) }
+        let config = IndexConfig(rootPath: root.path)
+        let store = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+        var options = SearchOptions()
+        options.filter = .files
+        func names(_ text: String) throws -> Set<String> {
+            let result = try XCTUnwrap(Searcher.search(Query.parse(text), options: options, in: store))
+            XCTAssertEqual(result.total, result.items.count)
+            return Set(result.items.map { store.name($0) })
+        }
+        for sort: SortKey in [.relevance, .name, .size, .modified] {
+            options.sort = sort
+            XCTAssertEqual(try names(""), files.union(["报告.txt"]))
+            XCTAssertEqual(try names("report"), files)
+            XCTAssertEqual(try names("report !zip"), files.subtracting(["report.zip"]))
+            XCTAssertEqual(try names("bg"), ["报告.txt"])
+            XCTAssertEqual(try names("kind:app"), [])
+            XCTAssertEqual(try names("folder:"), [])
+            XCTAssertEqual(try names("ext:pdf"), ["report.pdf"])
+            XCTAssertEqual(try names("report*"), files)
+        }
+        XCTAssertTrue(hitNames("file:report", in: store).contains("report.app"))
+        options.sort = .relevance
+        let cache = SearchCache(), query = Query.parse("report")
+        let result = try XCTUnwrap(Searcher.search(query, options: options, in: store))
+        cache.insert(result)
+        XCTAssertNil(cache.lookup(query: query, options: SearchOptions(), store: store))
+        let all = try XCTUnwrap(Searcher.search(query, in: store, previous: result))
+        XCTAssertEqual(all.total, files.count + 2)
+        XCTAssertFalse(all.isNarrowed)
+        let other = IndexStore(scan: try XCTUnwrap(Scanner(config: config).run()), config: config)
+        let sources = [SearchSource(id: "one", displayName: "", isOnline: true, store: store),
+                       SearchSource(id: "two", displayName: "", isOnline: true, store: other)]
+        let merged = try XCTUnwrap(MultiSearcher.search(query, options: options, in: sources, caches: ["one": cache]))
+        XCTAssertEqual(merged.total, files.count * 2)
+        XCTAssertTrue(merged.items.allSatisfy { files.contains(sources[$0.sourceIndex].store.name($0.entryID)) })
+    }
+
     func testCategoryShorthandFiltersAndOrNegation() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("maceverything-kind-shorthands-\(UUID().uuidString)")

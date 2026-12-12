@@ -198,6 +198,9 @@ final class AppSemanticSearchTests: XCTestCase {
         index.rebuildSync(sources: [source])
 
         // Non-app kind filters must suppress app semantic hits.
+        var files = SearchOptions()
+        files.filter = .files
+        XCTAssertTrue(index.search(Query.parse("终端"), options: files, sources: [source]).isEmpty)
         XCTAssertTrue(index.search(Query.parse("终端"), options: SearchOptions(kind: 1), sources: [source]).isEmpty)
         XCTAssertTrue(index.search(Query.parse("终端"), options: SearchOptions(kind: 3), sources: [source]).isEmpty)
         XCTAssertTrue(index.search(Query.parse("folder:终端"), options: SearchOptions(), sources: [source]).isEmpty)

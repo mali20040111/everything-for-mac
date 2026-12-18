@@ -67,6 +67,7 @@ struct AITopicCodexDiscoveryMetrics: Equatable {
     var enumeratedJSONLFiles = 0
     var canonicalHistoryPathsSkipped = 0
     var compressedStreamsOpened = 0
+    var unchangedInvalidFramesDeferred = 0
     var cachedHeadersReused = 0
     var headerBytesRead = 0
     var headersParsed = 0
@@ -260,6 +261,8 @@ public final class AITopicIndexer {
     private var seenFiles: [AITopicProvider: Set<String>] = [:]
     private var hasCodexMetadata = false
     private var codexHeaders: [String: CodexHeader] = [:]
+    private var invalidCodexFrames: [String: (stamp: CodexFileStamp, retryAfter: TimeInterval)] = [:]
+    var codexRetryTime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private(set) var lastCodexDiscoveryMetrics = AITopicCodexDiscoveryMetrics()
     private var stagedProviders = Set<AITopicProvider>()
     private var metadataTopicKeys: [AITopicProvider: Set<String>] = [:]
@@ -268,6 +271,7 @@ public final class AITopicIndexer {
     private var codexMetadataSnapshot: [AITopic] = []
     private var codexMetadataCache: CodexMetadataCache?
     private var codexMetadataDirtyKeys = Set<String>()
+    private var codexMetadataUsingRolloutDisplay = Set<String>()
     private var codexHistoryCache: CodexHistoryCache?
     private var claudeHistoryPlan: ClaudeHistoryPlan?
     private var codexHistoryPlan: CodexHistoryPlan?
@@ -326,7 +330,10 @@ public final class AITopicIndexer {
         lastCodexDiscoveryMetrics = AITopicCodexDiscoveryMetrics()
         stagedProviders.formUnion(providers)
         completeProviders.formUnion(providers)
-        if providers.contains(.codex) { hasCodexMetadata = false }
+        if providers.contains(.codex) {
+            hasCodexMetadata = false
+            codexMetadataUsingRolloutDisplay.removeAll(keepingCapacity: true)
+        }
         metadataFailures = metadataFailures.filter { !providers.contains($0.key) }
         // Keep legacy topics already committed by a history plan that is being resumed. Current
         // descriptors below replace stale metadata rows for those providers.
@@ -502,7 +509,20 @@ public final class AITopicIndexer {
             if canReuse {
                 lastCodexDiscoveryMetrics.codexMetadataRowsReused += 1
             } else {
-                pendingUpserts.append(topic)
+                // Metadata and history are published in separate stages. Don't erase a known
+                // transcript-derived label while the history pass is pending.
+                var display = topic
+                if display.title.isEmpty || display.excerpt.isEmpty, !transcript.isEmpty {
+                    let url = URL(fileURLWithPath: Self.normalizedPath(transcript, relativeTo: locations.codex))
+                    let path = CodexZstdRollout.isCompressed(url) ? url : url.appendingPathExtension("zst")
+                    if let derived = try index.codexRolloutDisplay(path: path.path, owner: topic.key, allowLastKnown: true),
+                       files.fileExists(atPath: path.path), url == path || !files.fileExists(atPath: url.path) {
+                        if display.title.isEmpty { display.title = derived.title }
+                        if display.excerpt.isEmpty { display.excerpt = derived.excerpt }
+                        if display != topic { codexMetadataUsingRolloutDisplay.insert(topic.key) }
+                    }
+                }
+                pendingUpserts.append(display)
             }
             nextRows[topic.key] = cacheEntry
             result.append(topic); topics[topic.key] = topic
@@ -688,11 +708,45 @@ public final class AITopicIndexer {
             plan.nextPathIndex += 1
             codexHistoryPlan = plan
         }
+        // If canonical SQLite took over, do not leave a retired file-only title in the searchable
+        // metadata after its messages and cursor are removed. Touch only actually enriched rows.
+        if !plan.canonicalHistoryPaths.isEmpty && !codexMetadataUsingRolloutDisplay.isEmpty {
+            try index.transaction {
+                for key in codexMetadataUsingRolloutDisplay {
+                    try checkCancellation()
+                    guard let raw = topics[key], !raw.transcript.isEmpty,
+                          plan.canonicalHistoryPaths.contains(Self.normalizedPath(raw.transcript, relativeTo: locations.codex)) else { continue }
+                    try index.upsert(raw)
+                }
+            }
+        }
         if plan.enumerationComplete && completeProviders.contains(.codex) {
             codexHeaders = codexHeaders.filter { plan.currentPaths.contains($0.key) }
+            if !invalidCodexFrames.isEmpty {
+                invalidCodexFrames = invalidCodexFrames.filter { plan.currentPaths.contains($0.key) }
+            }
         }
         codexHistoryPlan = nil
         return true
+    }
+
+    /// An unreadable file says nothing about any other file. Preserve only its last successful
+    /// owner (including a just-rotated plain sibling), and honor explicit state-backed removals.
+    private func preserveUnreadableCodexRollout(_ url: URL, hasMetadata: Bool) throws {
+        var paths = [url.path]
+        if CodexZstdRollout.isCompressed(url) {
+            let plain = url.deletingPathExtension().path
+            if !files.fileExists(atPath: plain) { paths.append(plain) }
+        }
+        for path in paths {
+            guard let owner = try index.codexRolloutOwner(path) else { continue }
+            if hasMetadata, metadataTopicKeys[.codex]?.contains(owner.key) != true,
+               try index.wasCodexStateSession(owner.id, source: locations.codex.standardizedFileURL.path) { continue }
+            if topics[owner.key] == nil { topics[owner.key] = owner }
+            seenFiles[.codex, default: []].insert(path)
+            // An exact owner is more authoritative than a now-absent rotation sibling.
+            break
+        }
     }
 
     private func processCodexRollout(_ url: URL, order: Int, plan: inout CodexHistoryPlan, progress: () -> Void) throws {
@@ -710,8 +764,26 @@ public final class AITopicIndexer {
         switch Self.codexFileStamp(url) {
         case .success(let value): stamp = value
         case .failure(let code):
-            if code != ENOENT && code != ENOTDIR { completeProviders.remove(.codex) }
+            if code != ENOENT && code != ENOTDIR { try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata) }
             return
+        }
+        if let rejected = invalidCodexFrames[path] {
+            if rejected.stamp != stamp { invalidCodexFrames.removeValue(forKey: path) }
+            else if rejected.retryAfter > codexRetryTime() {
+                lastCodexDiscoveryMetrics.unchangedInvalidFramesDeferred += 1
+                try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata)
+                return
+            }
+        }
+        // One immediate retry is useful if zstd failed transiently. A repeatedly rejected, unchanged
+        // frame needn't launch a subprocess on every refresh. Never cache cancellation or a missing
+        // decoder. Bound the map and retry periodically even if the file has not changed.
+        func noteInvalidFrame(_ error: Error) {
+            let prior = invalidCodexFrames[path]
+            guard let failure = error as? CodexZstdRollout.Failure, case .invalidFrame = failure,
+                  prior != nil || invalidCodexFrames.count < 256,
+                  case .success(let after) = Self.codexFileStamp(url), after == stamp else { return }
+            invalidCodexFrames[path] = (stamp, prior?.stamp == stamp ? codexRetryTime() + 60 : 0)
         }
         var stream: CodexZstdRollout?
         defer { stream?.close() }
@@ -742,15 +814,11 @@ public final class AITopicIndexer {
                 let read = try compressed ? decoder().header() : Self.readCodexFirstLine(url)
                 firstLine = read.line
                 lastCodexDiscoveryMetrics.headerBytesRead += read.bytesRead
-            } catch CodexZstdRollout.Failure.unavailable {
-                // Optional local zstd decoder is absent: keep any previously indexed frame
-                // protected, but do not block reconciliation of ordinary Codex transcripts.
-                if (try? index.cursor(url.path)) != nil { completeProviders.remove(.codex) }
-                return
             } catch {
+                noteInvalidFrame(error)
                 let nsError = error as NSError
                 if nsError.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(nsError.code) {
-                    completeProviders.remove(.codex)
+                    try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata)
                 }
                 return
             }
@@ -759,7 +827,7 @@ public final class AITopicIndexer {
             let payload = object?["type"] as? String == "session_meta" ? object?["payload"] as? [String: Any] : nil
             if compressed, payload?["id"] as? String == nil {
                 // Do not reconcile a previously indexed source out of existence on a partial rewrite.
-                completeProviders.remove(.codex); return
+                try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata); return
             }
             let source = payload?["source"] as? [String: Any]
             header = CodexHeader(stamp: stamp, sessionID: payload?["id"] as? String,
@@ -768,7 +836,7 @@ public final class AITopicIndexer {
             switch Self.codexFileStamp(url) {
             case .success(let current) where current == stamp: codexHeaders[path] = header
             case .failure(ENOENT), .failure(ENOTDIR): return
-            default: completeProviders.remove(.codex); return
+            default: try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata); return
             }
         }
         guard let id = header.sessionID, !header.isSubagent, !plan.imported.contains(id) else { return }
@@ -793,7 +861,16 @@ public final class AITopicIndexer {
         // A verified immutable cursor is still authoritative if that sibling no longer exists.
         let previousPath = persisted?.transcript
         let matchesSource = previousPath == url.path || (compressed && previousPath.map { Self.normalizedPath($0, relativeTo: locations.codex) == siblingPath } == true && !files.fileExists(atPath: siblingPath))
-        let reuse = header.transcriptImported && matchesSource
+        var reuse = header.transcriptImported && matchesSource
+        if compressed, reuse, inMetadata, topic.title.isEmpty || topic.excerpt.isEmpty {
+            if let display = try index.codexRolloutDisplay(path: url.path, owner: topic.key) {
+                if topic.title.isEmpty { topic.title = display.title }
+                if topic.excerpt.isEmpty { topic.excerpt = display.excerpt }
+            } else {
+                // Pre-migration cursors had no display provenance. Backfill once from this frame.
+                reuse = false
+            }
+        }
         var fileImported = false
         if compressed && !reuse {
             do {
@@ -801,27 +878,33 @@ public final class AITopicIndexer {
                 try index.transaction {
                     try index.upsert(topic)
                     try index.removeMessages(topic.key, prefix: "file:")
-                    if !plan.hasMetadata { topic.title = ""; topic.excerpt = "" }
+                    let metadata = plan.metadataByKey[topic.key]
+                    topic.title = ""; topic.excerpt = ""
                     try reader.forEachRecord(checkpoint: checkCancellation) { line, offset in
                         try consume(line, offset: offset, topic: &topic)
                     }
                     guard case .success(let after) = Self.codexFileStamp(url), after == stamp else { throw CodexZstdRollout.Failure.changed }
+                    let derived = (title: topic.title, excerpt: topic.excerpt)
+                    if let metadata {
+                        if !metadata.title.isEmpty { topic.title = metadata.title }
+                        if !metadata.excerpt.isEmpty { topic.excerpt = metadata.excerpt }
+                    }
                     try index.upsert(topic)
                     try index.cursor(url.path, identity: stamp.compressedCursorPrefix + id, offset: stamp.size, topic: topic.key, kind: "file")
+                    try index.saveCodexRolloutDisplay(path: url.path, title: derived.title, excerpt: derived.excerpt)
                 }
                 fileImported = true
-            } catch CodexZstdRollout.Failure.unavailable {
-                if (try? index.cursor(url.path)) != nil { completeProviders.remove(.codex) }
-                return
-            } catch is CodexZstdRollout.Failure {
-                // A changed or damaged frame is not a deletion.
-                completeProviders.remove(.codex); return
+            } catch let error as CodexZstdRollout.Failure {
+                noteInvalidFrame(error)
+                // The failed transaction was rolled back; retain that file's committed owner only.
+                try preserveUnreadableCodexRollout(url, hasMetadata: plan.hasMetadata); return
             }
         } else {
             try index.upsert(topic)
             if !reuse { fileImported = try transcript(url, topic: &topic, clearDerivedFieldsOnRewrite: !plan.hasMetadata) }
         }
         if !reuse, fileImported, var updated = codexHeaders[path] {
+            invalidCodexFrames.removeValue(forKey: path)
             updated.transcriptImported = true; codexHeaders[path] = updated
         }
         if plan.hasMetadata, plan.metadataByKey[topic.key].map({ $0 != topic }) == true {

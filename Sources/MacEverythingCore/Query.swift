@@ -78,6 +78,11 @@ public struct Query {
         if let n = UInt8(value), n <= 8 { return n }
         return nil
     }
+    /// Only these normalized inputs can change meaning when a filesystem entry appears or disappears.
+    public static func mayBeSpacedPath(_ source: String) -> Bool {
+        source.contains("/") && source.contains(where: { $0.isWhitespace })
+    }
+
     public static func parse(_ text: String, now: Date = Date(), home: String = NSHomeDirectory(),
                              store: IndexStore? = nil, editingRange: NSRange? = nil, isComposing: Bool = false,
                              pathExists: ((String) -> Bool)? = nil) -> Query {
@@ -98,7 +103,7 @@ public struct Query {
             } else { clauses.append(Clause(alternatives: alts)) }
             alts = []
         }
-        let possiblePath = source.contains("/") && source.contains(where: { $0.isWhitespace })
+        let possiblePath = mayBeSpacedPath(source)
         var wholePath = false
         if possiblePath {
             let expanded = source.hasPrefix("~") ? home + source.dropFirst() : source
@@ -127,7 +132,9 @@ public struct Query {
             return result
         }
         let tokens = wholePath ? [(body: source, range: NSRange(location: 0, length: source.utf16.count))] : tokenize(source)
-        let originalTokens = tokenize(text)
+        // Ordinary searches need no diagnostic source map. Reuse unchanged token
+        // ranges for filters; canonical equivalence alone does not preserve UTF-16 offsets.
+        lazy var originalTokens = !wholePath && source.utf8.elementsEqual(text.utf8) ? tokens : tokenize(text)
         var originalCursor = 0
         for i in tokens.indices {
             let t = tokens[i]

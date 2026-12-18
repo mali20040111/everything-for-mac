@@ -308,6 +308,7 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
         table.reloadData(); syncTableSelection(); updateSelection(animated: false); hideHover(immediately: true)
         if preservingViewport { scroll.contentView.scroll(to: origin); scroll.reflectScrolledClipView(scroll.contentView) }
     }
+    var hasDeferredContentChange: Bool { pendingRefresh != nil || pendingClear }
     func cancelPendingRefresh() { pendingRefresh = nil; pendingClear = false }
     func localize() {
         guard !scrolling, !dragging else { pendingLocalization = true; return }
@@ -323,13 +324,16 @@ final class ResultsView: FlippedView, NSTableViewDataSource, NSTableViewDelegate
             rememberSelection()
             cancelPendingRefresh()
         }
+        // Coalesce before comparing rows: intermediate refreshes will never be shown.
+        if !applyingAvailabilityImmediately && (scrolling || dragging) {
+            pendingRefresh = result
+            return
+        }
         let previous = self.result
         let sameRows = previous?.sameRows(as: result) == true
         let action: ResultRefreshAction
-        if !applyingAvailabilityImmediately && (scrolling || dragging) { action = .deferRefresh }
-        else if sameRows { action = previous?.sameMetadata(as: result) == true ? .replaceResult : .reloadVisibleRows }
+        if sameRows { action = previous?.sameMetadata(as: result) == true ? .replaceResult : .reloadVisibleRows }
         else { action = .reloadPreservingViewport }
-        if action == .deferRefresh { pendingRefresh = result; return }
         pendingRefresh = nil; pendingClear = false
         let origin = scroll.contentView.bounds.origin
         // A shorter result must not clamp a passive refresh to the new bottom.

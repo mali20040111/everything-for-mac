@@ -122,6 +122,9 @@ public final class AITopicIndex {
                 path TEXT PRIMARY KEY, identity TEXT NOT NULL, offset INTEGER NOT NULL,
                 topic INTEGER NOT NULL REFERENCES topics(pk) ON DELETE CASCADE, kind TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS topic_cursors_topic ON topic_cursors(topic);
+            CREATE TABLE IF NOT EXISTS codex_rollout_display(
+                path TEXT PRIMARY KEY REFERENCES topic_cursors(path) ON DELETE CASCADE,
+                title TEXT NOT NULL, excerpt TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS codex_state_sessions(source TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(source,session)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS topic_scopes(provider TEXT PRIMARY KEY, identity TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS topic_chunks(
@@ -422,6 +425,30 @@ public final class AITopicIndex {
         let s = try statement("SELECT identity,offset FROM topic_cursors WHERE path=?"); s.bind([path])
         defer { sqlite3_reset(s.handle) }
         return try s.next() ? (s.text(0), s.int(1)) : nil
+    }
+    /// The last *committed* owner of this exact file, even after a corrupt rewrite changed its stamp.
+    func codexRolloutOwner(_ path: String) throws -> AITopic? {
+        let s = try statement("""
+            SELECT t.session,t.provider,t.title,t.project,t.modified,t.desktop,t.transcript,t.archived,t.excerpt
+            FROM topic_cursors c JOIN topics t ON t.pk=c.topic
+            WHERE c.path=? AND c.kind='file' AND t.provider='codex'
+            """)
+        s.bind([path]); defer { sqlite3_reset(s.handle) }
+        return try s.next() ? Self.topic(s) : nil
+    }
+    /// Keep transcript-derived labels separate from editable titles supplied by the state database.
+    func codexRolloutDisplay(path: String, owner: String, allowLastKnown: Bool = false) throws -> (title: String, excerpt: String)? {
+        let s = try statement("""
+            SELECT COALESCE(d.title,t.title),COALESCE(d.excerpt,t.excerpt) FROM topic_cursors c
+            JOIN topics t ON t.pk=c.topic LEFT JOIN codex_rollout_display d ON d.path=c.path
+            WHERE c.path=? AND t.id=? AND c.kind='file' AND (d.path IS NOT NULL OR ?='1')
+            """)
+        s.bind([path, owner, allowLastKnown ? "1" : "0"]); defer { sqlite3_reset(s.handle) }
+        return try s.next() ? (s.text(0), s.text(1)) : nil
+    }
+    func saveCodexRolloutDisplay(path: String, title: String, excerpt: String) throws {
+        let s = try statement("INSERT INTO codex_rollout_display VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET title=excluded.title,excerpt=excluded.excerpt")
+        s.bind([path, title, excerpt]); _ = try s.next()
     }
     func cursor(_ path: String, identity: String, offset: Int64, topic: String, kind: String) throws {
         let s = try statement("INSERT INTO topic_cursors VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET identity=excluded.identity,offset=excluded.offset,topic=excluded.topic,kind=excluded.kind")

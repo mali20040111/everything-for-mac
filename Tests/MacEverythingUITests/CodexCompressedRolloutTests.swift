@@ -176,3 +176,200 @@ final class CodexCompressedRolloutTests: XCTestCase {
         XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
     }
 }
+
+extension CodexCompressedRolloutTests {
+    func testReviewBadFileAndDeletedConversation() throws {
+        try requireDecoder()
+        let bad = sessions.appendingPathComponent("bad.jsonl.zst"), good = sessions.appendingPathComponent("good.jsonl")
+        try body("good","deleted phrase").write(to: good)
+        let index = try AITopicIndex(url: db), reader = importer(index)
+        try reader.refresh(providers: [.codex])
+        try FileManager.default.removeItem(at: good)
+        try Data([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01, 0x02]).write(to: bad)
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(try index.search("deleted phrase").topics.map(\.id), [])
+    }
+    func testReviewMetadataBlank() throws {
+        try requireDecoder()
+        let file = sessions.appendingPathComponent("display.jsonl.zst")
+        try frame(body("display","fallback title")).write(to: file)
+        let state = try AITopicSQL(codex.appendingPathComponent("state_1.sqlite"))
+        try state.run("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,rollout_path TEXT)")
+        let row = try state.prepare("INSERT INTO threads VALUES(?,?,?)")
+        row.bind(["display","",file.path]); _ = try row.next()
+        let index = try AITopicIndex(url: db), reader = importer(index)
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:display")?.title, "fallback title")
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:display")?.title, "fallback title")
+    }
+}
+
+extension CodexCompressedRolloutTests {
+    func testFailedFilePreservesOnlyItsCommittedOwnerAcrossRestartAndRecovery() throws {
+        try requireDecoder()
+        let kept = sessions.appendingPathComponent("kept.jsonl.zst")
+        let removed = sessions.appendingPathComponent("removed.jsonl.zst")
+        try frame(body("kept","last committed text")).write(to: kept)
+        try frame(body("removed","stale deleted text")).write(to: removed)
+        let index = try AITopicIndex(url: db)
+        try importer(index).refresh(providers: [.codex])
+        try FileManager.default.removeItem(at: removed)
+
+        // Valid new header, but a bad tail: neither the provisional owner nor its messages survive.
+        try (frame(body("provisional","broken new text")) + Data([1,2,3])).write(to: kept)
+        try importer(index).refresh(providers: [.codex])
+        XCTAssertEqual(try index.search("last committed text").topics.map(\.id), ["kept"])
+        XCTAssertTrue(try index.search("stale deleted text").topics.isEmpty)
+        XCTAssertNil(try index.topic("codex:provisional"))
+
+        // No readable header at all following another restart; an exact persisted owner still exists.
+        try Data([0,1,2]).write(to: kept)
+        try importer(index).refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:kept")?.title, "last committed text")
+        try frame(body("newowner","repaired new text")).write(to: kept)
+        try importer(index).refresh(providers: [.codex])
+        XCTAssertNil(try index.topic("codex:kept"))
+        XCTAssertEqual(try index.search("repaired new text").topics.map(\.id), ["newowner"])
+    }
+
+    func testDamagedRolloutDoesNotReviveDeletedStateBackedSession() throws {
+        try requireDecoder()
+        let log = sessions.appendingPathComponent("deleted.jsonl.zst")
+        try frame(body("authoritative","body of deleted thread")).write(to: log)
+        let state = try AITopicSQL(codex.appendingPathComponent("state_1.sqlite"))
+        try state.run("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,rollout_path TEXT)")
+        let row = try state.prepare("INSERT INTO threads VALUES(?,?,?)")
+        row.bind(["authoritative", "Before deletion", log.path]); _ = try row.next()
+        let index = try AITopicIndex(url: db)
+        try importer(index).refresh(providers: [.codex])
+        try state.run("DELETE FROM threads")
+        try Data([0,1,2]).write(to: log)
+        try importer(index).refresh(providers: [.codex])
+        XCTAssertNil(try index.topic("codex:authoritative"))
+    }
+
+    func testWarmDisplayUsesTranscriptNotStaleMetadataWithoutDecoderAcrossRestart() throws {
+        try requireDecoder()
+        let plain = sessions.appendingPathComponent("labels.jsonl")
+        let log = plain.appendingPathExtension("zst")
+        try frame(body("labels","real transcript label")).write(to: log)
+        let state = try AITopicSQL(codex.appendingPathComponent("state_1.sqlite"))
+        try state.run("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,rollout_path TEXT,first_user_message TEXT)")
+        let row = try state.prepare("INSERT INTO threads VALUES(?,?,?,?)")
+        row.bind(["labels","Manual name",plain.path,"Manual excerpt"]); _ = try row.next()
+        let index = try AITopicIndex(url: db)
+        try importer(index).refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:labels")?.title, "Manual name")
+
+        try state.run("UPDATE threads SET title='',first_user_message=''")
+        let restarted = importer(index)
+        CodexZstdRollout.executableOverride = { nil }
+        defer { CodexZstdRollout.executableOverride = nil }
+        try restarted.refreshMetadata(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:labels")?.title, "real transcript label")
+        XCTAssertEqual(try index.topic("codex:labels")?.excerpt, "real transcript label")
+        try restarted.refresh(providers: [.codex], metadataAlreadyRefreshed: true)
+        XCTAssertEqual(try index.topic("codex:labels")?.title, "real transcript label")
+        XCTAssertEqual(restarted.lastCodexDiscoveryMetrics.compressedStreamsOpened, 0)
+
+        try state.run("UPDATE threads SET title='New explicit title'")
+        try restarted.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:labels")?.title, "New explicit title")
+        XCTAssertEqual(try index.topic("codex:labels")?.excerpt, "real transcript label")
+        XCTAssertEqual(restarted.lastCodexDiscoveryMetrics.compressedStreamsOpened, 0)
+
+        CodexZstdRollout.executableOverride = nil
+        try frame(body("labels","new grounded excerpt")).write(to: log)
+        try restarted.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:labels")?.title, "New explicit title")
+        XCTAssertEqual(try index.topic("codex:labels")?.excerpt, "new grounded excerpt")
+        XCTAssertEqual(restarted.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
+    }
+}
+
+extension CodexCompressedRolloutTests {
+    func testLegacyCursorKeepsLastKnownLabelUntilOneTimeBackfill() throws {
+        try requireDecoder()
+        let log = sessions.appendingPathComponent("legacy.jsonl.zst")
+        try frame(body("legacy","legacy fallback")).write(to: log)
+        let state = try AITopicSQL(codex.appendingPathComponent("state_1.sqlite"))
+        try state.run("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,rollout_path TEXT)")
+        let row = try state.prepare("INSERT INTO threads VALUES(?,?,?)")
+        row.bind(["legacy","",log.path]); _ = try row.next()
+        let index = try AITopicIndex(url: db)
+        try importer(index).refresh(providers: [.codex])
+        // Previous app versions committed cursors and topic rows but not derived-display records.
+        try AITopicSQL(db).run("DELETE FROM codex_rollout_display")
+        CodexZstdRollout.executableOverride = { nil }
+        defer { CodexZstdRollout.executableOverride = nil }
+        let upgraded = importer(index)
+        try upgraded.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:legacy")?.title, "legacy fallback")
+        XCTAssertEqual(try index.topic("codex:legacy")?.excerpt, "legacy fallback")
+
+        CodexZstdRollout.executableOverride = nil
+        try upgraded.refresh(providers: [.codex])
+        XCTAssertEqual(upgraded.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
+        try upgraded.refresh(providers: [.codex])
+        XCTAssertEqual(upgraded.lastCodexDiscoveryMetrics.compressedStreamsOpened, 0)
+        XCTAssertEqual(try index.topic("codex:legacy")?.title, "legacy fallback")
+    }
+}
+
+extension CodexCompressedRolloutTests {
+    func testUnchangedRejectedFrameBacksOffWithoutDelayingRepairOrOtherRefreshes() throws {
+        try requireDecoder()
+        let broken = sessions.appendingPathComponent("bad.jsonl.zst")
+        let ordinary = sessions.appendingPathComponent("ordinary.jsonl")
+        try Data([0,1,2]).write(to: broken)
+        try body("live","deletable peer").write(to: ordinary)
+        let index = try AITopicIndex(url: db), reader = importer(index)
+        var now: TimeInterval = 100
+        reader.codexRetryTime = { now }
+        for _ in 0..<2 {
+            try reader.refresh(providers: [.codex])
+            XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
+        }
+        try FileManager.default.removeItem(at: ordinary)
+        for _ in 0..<8 {
+            try reader.refresh(providers: [.codex])
+            XCTAssertEqual(reader.lastCodexDiscoveryMetrics.unchangedInvalidFramesDeferred, 1)
+            XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 0)
+            XCTAssertNil(try index.topic("codex:live"))
+        }
+        now += 60
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
+        try frame(body("repaired","repaired during backoff")).write(to: broken)
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 1)
+        XCTAssertEqual(try index.search("repaired during backoff").topics.map(\.id), ["repaired"])
+    }
+}
+
+extension CodexCompressedRolloutTests {
+    func testPromotionToCanonicalSQLiteDropsObsoleteRolloutLabelsInSameRefresh() throws {
+        try requireDecoder()
+        let log = sessions.appendingPathComponent("promote.jsonl.zst")
+        try frame(body("promote","retired-file-only label")).write(to: log)
+        let state = try AITopicSQL(codex.appendingPathComponent("state_1.sqlite"))
+        try state.run("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,rollout_path TEXT)")
+        let row = try state.prepare("INSERT INTO threads VALUES(?,?,?)")
+        row.bind(["promote","",log.path]); _ = try row.next()
+        let index = try AITopicIndex(url: db), reader = importer(index)
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(try index.topic("codex:promote")?.title, "retired-file-only label")
+
+        let history = try AITopicSQL(codex.appendingPathComponent("thread_history_1.sqlite"))
+        try history.run("CREATE TABLE thread_items(thread_id TEXT,item_id TEXT,item_type TEXT,item_json TEXT,rollout_ordinal INTEGER)")
+        let message = try history.prepare("INSERT INTO thread_items VALUES(?,?,?,?,?)")
+        message.bind(["promote","1","agentMessage",#"{"type":"agentMessage","text":"current canonical message"}"#,"1"])
+        _ = try message.next()
+        try reader.refresh(providers: [.codex])
+        XCTAssertEqual(try index.search("current canonical message").topics.map(\.id), ["promote"])
+        XCTAssertTrue(try index.search("retired-file-only label").topics.isEmpty)
+        XCTAssertNotEqual(try index.topic("codex:promote")?.excerpt, "retired-file-only label")
+        XCTAssertEqual(reader.lastCodexDiscoveryMetrics.compressedStreamsOpened, 0)
+    }
+}

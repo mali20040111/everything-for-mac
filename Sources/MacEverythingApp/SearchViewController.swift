@@ -542,8 +542,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         supplementaryProvider?.userActivity(visible: true, typing: false)
         refreshProgress()
         let currentQuery = Query.parse(searchField.text, store: manager?.store)
-        var currentOptions = filters.options
-        if !snapshot { currentOptions.pinyin = UserDefaults.standard.bool(forKey: "pinyinEnabled") }
+        let currentOptions = currentSearchOptions
         let sources = searchSources
         appSemanticIndex.update(sources: sources)
         if additionalSearchProvider?.isEnabled != true { additionalPending = false }
@@ -610,8 +609,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let additionalOnly = filters.additionalSelected
         let sources = additionalOnly ? [] : searchSources
         let store = sources.first?.store
-        var options = filters.options
-        if !snapshot { options.pinyin = UserDefaults.standard.bool(forKey: "pinyinEnabled") }
+        let options = currentSearchOptions
         let query = editingQuery(store: store), previous = results.result
         // Retrying the displayed query is passive, even if an earlier request is still pending.
         let sameSearch = previous?.matchesSearch(query: query, options: options, additionalOnly: additionalOnly) == true
@@ -683,7 +681,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             let anchoredRow = anchor.flatMap { found.index(sourceID: $0.sourceID, store: $0.store, id: $0.id, path: $0.path) }
             let row = anchoredRow ?? 0
             let deferNames = sources.isEmpty && additional != nil
-                || previous?.query.raw == query.raw && (
+                || sameSearch && (
                     preserveViewport && (
                         (previous?.hasAdditional == true && additional != nil)
                         || (previous?.hasSupplements == true && supplementary != nil)
@@ -720,7 +718,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                             return
                         }
                         self.pendingNewSearch = nil; self.additionalSearchFailed = additionalBox.failed
-                        if additionalBox.failed, previous?.query.raw == query.raw, previous?.hasAdditional == true {
+                        if additionalBox.failed, sameSearch, previous?.hasAdditional == true {
                             self.refreshProgress()
                             self.footer.warning = true; self.footer.text = self.additionalSearchProvider?.status ?? L10n.text("search.failed")
                             return
@@ -737,6 +735,11 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     func present(_ result: SearchPresentation, selection: Int = 0, resetScroll: Bool = true) {
         results.show(result, selection: selection, resetScroll: resetScroll)
         resultDidChange(result)
+    }
+    private var currentSearchOptions: SearchOptions {
+        var options = filters.options
+        if !snapshot { options.pinyin = UserDefaults.standard.bool(forKey: "pinyinEnabled") }
+        return options
     }
     private func editingQuery(store: IndexStore?) -> Query {
         Query.parse(searchField.text, store: store, editingRange: searchField.input.currentEditor() == nil ? nil : searchField.editor.selectedRange(), isComposing: searchField.editor.hasMarkedText(), pathExists: { [self] path in
@@ -963,7 +966,10 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                     return false
                 }
             }
-            trash(onlineSelectedItems()); return true
+            // Keep offline-source feedback, but never pass an outdated selection to the recycler.
+            let online = onlineSelectedItems()
+            if !online.isEmpty && mayTrashDisplayedResults { trash(online) }
+            return true
         default: break
         }
         guard command else { return false }
@@ -1102,8 +1108,30 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         let row: Int, item: ResultItem, file: TrashFileIdentity
     }
 
+    /// Both keyboard and context actions must target the search actually displayed. A
+    /// refresh may have been deferred by mouse tracking even after its worker finished.
+    private var mayTrashDisplayedResults: Bool {
+        !filters.additionalSelected && displayedSearchIsSettled
+    }
+
+    private var displayedSearchIsSettled: Bool {
+        guard stateView == nil, pendingNewSearch == nil, !results.hasDeferredContentChange, let shown = results.result,
+              !searchField.editor.hasMarkedText() else { return false }
+        let options = currentSearchOptions
+        let input = searchField.text
+        let query = shown.query
+        guard shown.matchesSearch(query: query, options: options, additionalOnly: filters.additionalSelected),
+              query.raw == Query.normalizePaste(input) else { return false }
+        // Existing pasted paths containing spaces can switch between path and token
+        // semantics, even when the normalized display text does not change.
+        if Query.mayBeSpacedPath(query.raw) {
+            return query.clauses == editingQuery(store: shown.store).clauses
+        }
+        return true
+    }
+
     private func trashFromMenu(_ sender: NSMenuItem) {
-        guard stateView == nil, pendingNewSearch == nil, results.result?.query.raw == searchField.text,
+        guard mayTrashDisplayedResults,
               let targets = sender.representedObject as? [TrashMenuTarget], !targets.isEmpty else { return }
         for target in targets {
             guard let current = results.item(at: target.row), current.source.id == target.item.source.id,
@@ -1120,7 +1148,8 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         var targets: [(item: ResultItem, url: URL)] = []
         for item in online {
             let url = URL(fileURLWithPath: item.path)
-            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            // Recycling removes a directory entry; a dangling link still exists as an entry.
+            guard TrashFileIdentity(item.path) != nil else { continue }
             if trashing.insert(url).inserted { targets.append((item, url)) }
         }
         guard !targets.isEmpty else { NSSound.beep(); return }
@@ -1172,7 +1201,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         }
     }
     private func performAdditional(_ item: AdditionalSearchItem, kind: AdditionalSearchAction.Kind) {
-        guard pendingNewSearch == nil, stateView == nil, results.result?.query.raw == searchField.text, additionalSearchProvider?.isEnabled == true,
+        guard displayedSearchIsSettled, additionalSearchProvider?.isEnabled == true,
               let action = item.actions.first(where: { $0.kind == kind }) else { return }
         let perform = { [weak self] in
             guard let self, self.results.selectedAdditional?.id == item.id, self.additionalSearchProvider?.isEnabled == true else { return }
@@ -1181,15 +1210,20 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         if kind == .open { results.pressOpen(perform) } else { perform() }
     }
     private func runAdditional(_ action: AdditionalSearchAction) {
-        guard additionalSearchProvider?.isEnabled == true, pendingNewSearch == nil else { return }
+        guard additionalSearchProvider?.isEnabled == true, displayedSearchIsSettled else { return }
         action.perform { [weak self] success in
             guard let self else { return }
             if success { if action.kind == .open { self.hidePanel?() } }
             else { self.footer.warning = true; self.footer.text = L10n.text("search.actionFailed") }
         }
     }
+    private struct AdditionalMenuTarget {
+        let result: SearchPresentation, itemID: String, action: AdditionalSearchAction
+    }
     @objc private func additionalContextAction(_ sender: NSMenuItem) {
-        guard let action = sender.representedObject as? AdditionalSearchAction else { return }; runAdditional(action)
+        guard let target = sender.representedObject as? AdditionalMenuTarget,
+              results.result === target.result, target.result.index(additionalID: target.itemID) != nil else { return }
+        runAdditional(target.action)
     }
     @objc private func openAdditionalFolderAction(_ sender: NSMenuItem) {
         guard let scope = sender.representedObject as? String else { return }
@@ -1203,9 +1237,14 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 item.target = self; item.representedObject = scope; menu.addItem(item)
                 return menu
             }
-            for action in selected.actions {
-                let item = NSMenuItem(title: action.title, action: #selector(additionalContextAction(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = action; menu.addItem(item)
+            if let shown = results.result {
+                for action in selected.actions {
+                    let item = NSMenuItem(title: action.title, action: #selector(additionalContextAction(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = AdditionalMenuTarget(result: shown, itemID: selected.id, action: action)
+                    item.isEnabled = displayedSearchIsSettled
+                    menu.addItem(item)
+                }
             }
             return menu
         }
@@ -1238,7 +1277,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
                 let targets = online.compactMap { row, result in
                     TrashFileIdentity(result.path).map { TrashMenuTarget(row: row, item: result, file: $0) }
                 }
-                item.isEnabled = !targets.isEmpty && targets.count == online.count
+                item.isEnabled = mayTrashDisplayedResults && !targets.isEmpty && targets.count == online.count
                 if item.isEnabled { item.representedObject = targets }
             }
             menu.addItem(item)

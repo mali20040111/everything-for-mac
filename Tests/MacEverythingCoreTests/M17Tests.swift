@@ -89,6 +89,13 @@ final class M17Tests: XCTestCase {
             XCTAssertFalse(try paths("noext:", root: root, store: store).contains("src"))
         }
     }
+    func testDiagnosticsPreserveSourceOffsetsAfterUnicodeNormalization() throws {
+        let text = "e\u{301} sample size:invalid regex:["
+        let parsed = Query.parse(text)
+        XCTAssertEqual(parsed.diagnostics.map(\.range), ["size:invalid", "regex:["].map { (text as NSString).range(of: $0) })
+        let plain = "a b size:invalid regex:["
+        XCTAssertEqual(Query.parse(plain).diagnostics.map(\.range), ["size:invalid", "regex:["].map { (plain as NSString).range(of: $0) })
+    }
     func testDiagnosticsRetainExecutableQueryAndRespectEditing() throws {
         for (text, kind) in [("regex:[", QueryDiagnostic.Kind.regex), ("kind:unknown", .kind), ("size:10zz", .size), ("size:5mb..1mb", .size), ("dm:2026-02-31", .date), ("dm:nope", .date)] {
             let query = Query.parse(text)

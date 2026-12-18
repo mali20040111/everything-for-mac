@@ -3,12 +3,11 @@ import Foundation
 /// The desktop database owns visibility. Orphan logs and nested subagents are never imported.
 final class WorkBuddyTopicImporter {
     private struct Log { let url: URL; let sessionID: String }
-    private struct LoadedTopic { let topic: AITopic; let log: Log? }
+    private struct LoadedTopic { var topic: AITopic; let log: Log?; let listingComplete: Bool }
     private let index: AITopicIndex
     private let roots: [URL]
     private let checkpoint: () throws -> Void
     private let files = FileManager.default
-    private var complete = true
 
     convenience init(index: AITopicIndex, root: URL, checkpoint: @escaping () throws -> Void) {
         self.init(index: index, roots: [root], checkpoint: checkpoint)
@@ -18,7 +17,7 @@ final class WorkBuddyTopicImporter {
         self.index = index; self.roots = roots; self.checkpoint = checkpoint
     }
 
-    private func children(_ url: URL) -> [URL] {
+    private func children(_ url: URL, complete: inout Bool) -> [URL] {
         do { return try files.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey]) }
         catch {
             let error = error as NSError
@@ -87,13 +86,19 @@ final class WorkBuddyTopicImporter {
         var loadedByKey: [String: LoadedTopic] = [:]
         var orderedKeys: [String] = []
         var databaseError: Error?
-        var succeededRoots = 0
-        for (root, uid) in activeRoots {
+        var failedEditions = Set<String>(), editionOrder: [String: Int] = [:]
+        var allListingsComplete = true
+        for (order, entry) in activeRoots.enumerated() {
+            let (root, uid) = entry
             try checkpoint()
             let database = root.appendingPathComponent("workbuddy.db")
-            guard files.fileExists(atPath: database.path) else { continue }
+            let desktopID = Self.desktopScheme(for: root)
+            editionOrder[desktopID] = order
             var rootTopics: [AITopic] = []
             do {
+                // Absence means no sessions; a permissions/I/O failure is not proof of deletion.
+                do { _ = try database.resourceValues(forKeys: [.isRegularFileKey]) }
+                catch let e as NSError where e.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(e.code) { continue }
                 let source = try AITopicSQL.openReadOnlySource(database)
                 let columns = try source.columns("sessions")
                 guard ["id", "cwd", "user_id", "title", "status", "created_at", "updated_at", "deleted_at"].allSatisfy(columns.contains) else {
@@ -109,7 +114,6 @@ final class WorkBuddyTopicImporter {
                     ORDER BY updated_at DESC
                     """)
                 statement.bind([uid])
-                let desktopID = Self.desktopScheme(for: root)
                 while try statement.next() {
                     try checkpoint()
                     let id = statement.text(0)
@@ -125,17 +129,17 @@ final class WorkBuddyTopicImporter {
                         desktopID: desktopID,
                         archived: statement.text(4).lowercased() == "archived"))
                 }
-                succeededRoots += 1
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                complete = false
+                failedEditions.insert(desktopID)
                 databaseError = databaseError ?? error
                 continue
             }
+            var listingComplete = true
             var logs: [String: Log] = [:], aliases: [String: Log] = [:], quickAsk = Set<String>()
-            for project in children(root.appendingPathComponent("projects")) where (try? project.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                for url in children(project) {
+            for project in children(root.appendingPathComponent("projects"), complete: &listingComplete) where (try? project.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                for url in children(project, complete: &listingComplete) {
                     try checkpoint()
                     if url.pathExtension == "quickask" { quickAsk.insert(url.deletingPathExtension().lastPathComponent) }
                     if url.lastPathComponent.hasSuffix(".acp-session.json"),
@@ -156,10 +160,11 @@ final class WorkBuddyTopicImporter {
                     logs[id] = Log(url: url, sessionID: id)
                 }
             }
+            if !listingComplete { allListingsComplete = false }
             for (id, alias) in aliases where logs[id] == nil { logs[id] = alias }
             rootTopics.removeAll { quickAsk.contains($0.id) }
             for topic in rootTopics {
-                let entry = LoadedTopic(topic: topic, log: logs[topic.id])
+                let entry = LoadedTopic(topic: topic, log: logs[topic.id], listingComplete: listingComplete)
                 if let existing = loadedByKey[topic.key] {
                     if topic.modified >= existing.topic.modified {
                         loadedByKey[topic.key] = entry
@@ -170,39 +175,57 @@ final class WorkBuddyTopicImporter {
                 }
             }
         }
-        if succeededRoots == 0, let databaseError { throw databaseError }
-        var items = orderedKeys.compactMap { loadedByKey[$0] }
-        var seen = Set<String>()
-        // Preserve file bodies on enumeration failure, but still reconcile authoritative deletion and archives.
-        if !complete {
-            let cursors = try index.sql.prepare("SELECT c.path FROM topic_cursors c JOIN topics t ON c.topic=t.pk WHERE t.provider='workbuddy' AND c.kind='file'")
-            while try cursors.next() { seen.insert(cursors.text(0)) }
+        var liveKeys = Set(loadedByKey.keys), seen = Set<String>()
+        // Keep only the failed edition's last good view, including title-only rows that have
+        // no cursor. The stored desktop scheme identifies the edition even after restart.
+        for edition in failedEditions {
+            let previous = try index.sql.prepare("""
+                SELECT t.id,t.modified,c.path FROM topics t LEFT JOIN topic_cursors c ON c.topic=t.pk AND c.kind='file'
+                WHERE t.provider='workbuddy' AND t.desktop=?
+                """)
+            previous.bind([edition])
+            while try previous.next() {
+                try checkpoint()
+                let key = previous.text(0)
+                if let healthy = loadedByKey[key] {
+                    // If both editions contain the same session ID, respect the normal newest-wins rule.
+                    let oldModified = previous.double(1)
+                    if healthy.topic.modified > oldModified ||
+                        (healthy.topic.modified == oldModified && editionOrder[healthy.topic.desktopID, default: 0] >= editionOrder[edition, default: 0]) { continue }
+                    loadedByKey.removeValue(forKey: key)
+                }
+                liveKeys.insert(key)
+                let path = previous.text(2)
+                if !path.isEmpty { seen.insert(path) }
+            }
         }
+        var items = orderedKeys.compactMap { loadedByKey[$0] }
         try index.transaction {
             for i in items.indices {
                 try checkpoint()
                 var topic = items[i].topic
-                let cached = try index.topic(topic.key)
+                // A title-only record with a complete directory listing needs no cache lookup.
+                let cached = items[i].log != nil || !items[i].listingComplete ? try index.topic(topic.key) : nil
                 if let log = items[i].log {
                     topic.transcript = log.url.path; seen.insert(log.url.path)
-                    topic.excerpt = cached?.excerpt ?? ""
-                } else if !complete {
-                    topic.transcript = cached?.transcript ?? ""; topic.excerpt = cached?.excerpt ?? ""
+                    if cached?.desktopID == topic.desktopID { topic.excerpt = cached?.excerpt ?? "" }
+                } else if !items[i].listingComplete, let cached, cached.desktopID == topic.desktopID {
+                    // A partial file listing only protects visible sessions from this specific root.
+                    topic.transcript = cached.transcript; topic.excerpt = cached.excerpt
+                    if !topic.transcript.isEmpty { seen.insert(topic.transcript) }
                 }
-                items[i] = LoadedTopic(topic: topic, log: items[i].log)
+                items[i].topic = topic
                 try index.upsert(topic)
             }
-        }
-        if databaseError == nil {
-            try index.reconcile(provider: .workbuddy, topics: Set(items.map(\.topic.key)), files: seen)
+            try index.reconcile(provider: .workbuddy, topics: liveKeys, files: seen)
         }
         progress()
         if metadataOnly {
             if let databaseError { throw databaseError }
-            if !complete { throw AITopicError.database("Cannot read some WorkBuddy conversation files") }
+            if !allListingsComplete { throw AITopicError.database("Cannot read some WorkBuddy conversation files") }
             return
         }
-        var damaged = !complete
+        var damaged = !allListingsComplete
         for item in items {
             try checkpoint()
             guard let log = item.log else { continue }

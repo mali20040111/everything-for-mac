@@ -276,8 +276,12 @@ final class AITopicManager: ObservableObject {
                 || path.hasPrefix(root + "/storages/session_projcache/")
         case .workbuddy:
             return roots.contains { root in
-                path == root || path == root + "/projects" || path.hasPrefix(root + "/projects/")
-                    || path == root + "/storage" || path == root + "/storage/skeleton" || path == root + "/storage/skeleton/account-snapshot.json"
+                let projects = root + "/projects"
+                if path.hasPrefix(projects + "/") {
+                    return Self.isWorkBuddyProjectEvent(path.dropFirst(projects.count + 1))
+                }
+                return path == root || path == projects || path == root + "/storage"
+                    || path == root + "/storage/skeleton" || path == root + "/storage/skeleton/account-snapshot.json"
                     || path == root + "/workbuddy.db" || path == root + "/workbuddy.db-wal"
             }
         case .claude:
@@ -297,6 +301,14 @@ final class AITopicManager: ObservableObject {
             return path == root || path == root + "/opencode.db" || path == root + "/opencode.db-wal"
                 || path == root + "/storage" || path.hasPrefix(root + "/storage/")
         }
+    }
+    /// Each project directory can be created, moved, removed or reported coarsely.
+    /// Only its direct transcript/alias/Quick Ask files are inputs; nested runs are not.
+    static func isWorkBuddyProjectEvent(_ relativePath: Substring) -> Bool {
+        guard let slash = relativePath.firstIndex(of: "/") else { return true }
+        let file = relativePath[relativePath.index(after: slash)...]
+        if file.isEmpty { return true }
+        return !file.contains("/") && (file.hasSuffix(".jsonl") || file.hasSuffix(".quickask") || file.hasSuffix(".acp-session.json"))
     }
     private static func canonicalPath(_ path: String) -> String {
         var existing = URL(fileURLWithPath: path), suffix: [String] = []

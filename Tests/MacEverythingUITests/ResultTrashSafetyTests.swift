@@ -150,3 +150,95 @@ final class ResultTrashSafetyTests: XCTestCase {
         }
     }
 }
+
+extension ResultTrashSafetyTests {
+    func testCommandDeleteConsumesPendingSearchWithoutRecyclingStaleSelection() throws {
+        try fixture { panel, controller, store, _, calls in
+            controller.additionalSources = { [SearchSource(id: "startup", displayName: "", isOnline: true, store: store)] }
+            controller.searchField.focus()
+            controller.searchField.text = "probe-c"
+            controller.startSearch()
+            let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                        windowNumber: panel.windowNumber, context: nil, characters: "",
+                                        charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125)!
+            XCTAssertTrue(controller.handleKey(down))
+            XCTAssertTrue(controller.handleKey(self.commandDelete(panel)))
+            XCTAssertTrue(calls().isEmpty)
+        }
+    }
+    func testFileURLInSearchFieldAllowsContextTrashOfTheShownFile() throws {
+        try fixture { _, controller, store, root, calls in
+            try controller.prepareSnapshot(state: "results", query: root.absoluteString, options: .init(sort: .name, ascending: true), store: store, selection: 0)
+            XCTAssertEqual(controller.results.selectedItem?.name, "probe-a.txt")
+            let menu = try self.trashMenu(controller)
+            XCTAssertTrue(menu.isEnabled)
+            try self.invoke(menu)
+            XCTAssertEqual(calls(), [[root.appendingPathComponent("probe-a.txt")]])
+        }
+    }
+    func testIdenticalRawTextDoesNotReusePresentationOfADifferentParsedSearch() {
+        let options = SearchOptions()
+        let asPath = Query.parse("/alpha beta", pathExists: { _ in true })
+        let asTerms = Query.parse("/alpha beta", pathExists: { _ in false })
+        let shown = SearchPresentation(query: asPath, options: options, additionalOnly: false)
+        XCTAssertEqual(asPath.raw, asTerms.raw)
+        XCTAssertTrue(shown.matchesSearch(query: asPath, options: options, additionalOnly: false))
+        XCTAssertFalse(shown.matchesSearch(query: asTerms, options: options, additionalOnly: false))
+    }
+
+    func testMenuAndKeyboardRejectNewInputBeforeItsResultsExist() throws {
+        try fixture { panel, controller, _, _, calls in
+            let originalMenu = try self.trashMenu(controller)
+            controller.searchField.text = "totally different"
+            XCTAssertFalse(try self.trashMenu(controller).isEnabled)
+            try self.invoke(originalMenu)
+            XCTAssertTrue(panel.makeFirstResponder(nil))
+            XCTAssertTrue(controller.handleKey(self.commandDelete(panel)))
+            XCTAssertTrue(calls().isEmpty)
+        }
+    }
+
+    func testCommandDeleteWhileScrollDefersNewRowsThenWorksForFinalSelection() throws {
+        try fixture { panel, controller, store, root, calls in
+            let scroll = try XCTUnwrap(controller.results.subviews.compactMap { $0 as? NSScrollView }.first)
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            controller.searchField.text = "probe-c"
+            let updated = try XCTUnwrap(Searcher.search(Query.parse("probe-c"),
+                options: controller.filters.options, in: store))
+            controller.results.refresh(updated)
+            XCTAssertTrue(controller.results.hasDeferredContentChange)
+            XCTAssertEqual(controller.results.selectedItem?.name, "probe-a.txt")
+            XCTAssertTrue(panel.makeFirstResponder(nil))
+            XCTAssertTrue(controller.handleKey(self.commandDelete(panel)))
+            XCTAssertTrue(calls().isEmpty)
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+            XCTAssertFalse(controller.results.hasDeferredContentChange)
+            XCTAssertEqual(controller.results.selectedItem?.name, "probe-c.txt")
+            XCTAssertTrue(controller.handleKey(self.commandDelete(panel)))
+            XCTAssertEqual(calls(), [[root.appendingPathComponent("probe-c.txt")]])
+        }
+    }
+
+    func testRelativeSpacedPathAndTermsAreCheckedUsingTheSameParserRule() {
+        let text = "nested/notes final.txt"
+        let asPath = Query.parse(text, pathExists: { _ in true })
+        let asTerms = Query.parse(text, pathExists: { _ in false })
+        XCTAssertTrue(Query.mayBeSpacedPath(text))
+        XCTAssertFalse(Query.mayBeSpacedPath("notes final.txt"))
+        XCTAssertNotEqual(asPath.clauses, asTerms.clauses)
+    }
+
+    func testDanglingSymlinkRecyclesOnlyTheNamedDirectoryEntry() throws {
+        try fixture { _, controller, _, root, calls in
+            let link = root.appendingPathComponent("probe-a.txt"), absent = root.appendingPathComponent("absent")
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: absent)
+            let menu = try self.trashMenu(controller)
+            XCTAssertTrue(menu.isEnabled)
+            try self.invoke(menu)
+            XCTAssertEqual(calls(), [[link]])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: absent.path))
+        }
+    }
+
+}

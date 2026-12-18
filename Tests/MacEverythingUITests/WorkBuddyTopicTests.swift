@@ -311,3 +311,138 @@ final class WorkBuddyTopicTests: XCTestCase {
         XCTAssertLessThan(refreshes,4,"Read-only synchronization must settle without retriggering itself")
     }
 }
+
+extension WorkBuddyTopicTests {
+    func testReviewPartialDelete() throws {
+        let root = try directory(), home = root.appendingPathComponent("home")
+        let cn = try database(home), ai = try database(home, dir: ".workbuddy-ai")
+        try session(ai, id: "ai")
+        _ = try fixture(home, dir: ".workbuddy-ai", id: "ai")
+        let index = try AITopicIndex(url: root.appendingPathComponent("index.sqlite"))
+        let importer = AITopicIndexer(index: index, locations: .init(home: home))
+        try importer.refresh(providers: [.workbuddy])
+        try cn.run("ALTER TABLE sessions RENAME TO broken_sessions")
+        try ai.run("UPDATE sessions SET deleted_at=4000")
+        XCTAssertThrowsError(try importer.refresh(providers: [.workbuddy]))
+        XCTAssertEqual(try index.search("humanfindword").topics.map(\.id), [])
+    }
+}
+
+extension WorkBuddyTopicTests {
+    func testFailingEditionPreservesItsBodiesAndTitleOnlyRowsWhileHealthyEditionReconciles() throws {
+        for failed in [".workbuddy", ".workbuddy-ai"] {
+            let root = try directory(), home = root.appendingPathComponent("home")
+            let healthy = failed == ".workbuddy" ? ".workbuddy-ai" : ".workbuddy"
+            let bad = try database(home, dir: failed), good = try database(home, dir: healthy)
+            try session(bad, id: "kept")
+            try session(bad, id: "no-log")
+            try session(good, id: "deleted")
+            try session(good, id: "removed-log")
+            _ = try fixture(home, dir: failed, id: "kept", userText: "keepcachedword")
+            _ = try fixture(home, dir: healthy, id: "deleted", userText: "removedsessionword")
+            let removedLog = try fixture(home, dir: healthy, id: "removed-log", userText: "removedlogword")
+            let url = root.appendingPathComponent("index.sqlite")
+            do {
+                let first = try AITopicIndex(url: url)
+                try AITopicIndexer(index: first, locations: .init(home: home)).refresh(providers: [.workbuddy])
+                XCTAssertEqual(try first.search("removedsessionword").topics.map(\.id), ["deleted"])
+            }
+            try bad.run("ALTER TABLE sessions RENAME TO unavailable")
+            try good.run("UPDATE sessions SET deleted_at=4000 WHERE id='deleted'")
+            try FileManager.default.removeItem(at: removedLog)
+            let index = try AITopicIndex(url: url)
+            let reader = WorkBuddyTopicImporter(index: index, roots: AITopicLocations(home: home).workbuddyRoots, checkpoint: {})
+            for metadataOnly in [true, false] {
+                XCTAssertThrowsError(try reader.refresh(metadataOnly: metadataOnly, progress: {}))
+                XCTAssertEqual(try index.search("keepcachedword").topics.map(\.id), ["kept"])
+                XCTAssertNotNil(try index.topic("workbuddy:no-log"))
+                XCTAssertNil(try index.topic("workbuddy:deleted"))
+                XCTAssertEqual(try index.topic("workbuddy:removed-log")?.transcript, "")
+                XCTAssertTrue(try index.search("removedlogword").topics.isEmpty)
+            }
+            try bad.run("ALTER TABLE unavailable RENAME TO sessions; UPDATE sessions SET deleted_at=4000")
+            try reader.refresh(progress: {})
+            XCTAssertTrue(try index.search("keepcachedword").topics.isEmpty)
+            XCTAssertNil(try index.topic("workbuddy:no-log"))
+        }
+    }
+
+    func testOlderDuplicateFromHealthyEditionDoesNotReplaceNewerFailedOwner() throws {
+        let root = try directory(), home = root.appendingPathComponent("home")
+        let cn = try database(home), ai = try database(home, dir: ".workbuddy-ai")
+        for db in [cn, ai] { try session(db, id: "shared") }
+        try cn.run("UPDATE sessions SET updated_at=8000")
+        _ = try fixture(home, id: "shared", userText: "newerbodyword")
+        _ = try fixture(home, dir: ".workbuddy-ai", id: "shared", userText: "olderbodyword")
+        let index = try AITopicIndex(url: root.appendingPathComponent("topics.sqlite"))
+        let reader = AITopicIndexer(index: index, locations: .init(home: home))
+        try reader.refresh(providers: [.workbuddy])
+        XCTAssertEqual(try index.search("newerbodyword").topics.map(\.id), ["shared"])
+        try cn.run("ALTER TABLE sessions RENAME TO unavailable")
+        XCTAssertThrowsError(try reader.refresh(providers: [.workbuddy]))
+        XCTAssertEqual(try index.search("newerbodyword").topics.map(\.id), ["shared"])
+        XCTAssertTrue(try index.search("olderbodyword").topics.isEmpty)
+        try ai.run("UPDATE sessions SET updated_at=9000")
+        XCTAssertThrowsError(try reader.refresh(providers: [.workbuddy]))
+        XCTAssertTrue(try index.search("newerbodyword").topics.isEmpty)
+        XCTAssertEqual(try index.search("olderbodyword").topics.map(\.id), ["shared"])
+        // Equal timestamps normally select the last configured root (AI); a partial read must not flip it.
+        try cn.run("ALTER TABLE unavailable RENAME TO sessions; UPDATE sessions SET updated_at=9000")
+        try ai.run("ALTER TABLE sessions RENAME TO unavailable")
+        XCTAssertThrowsError(try reader.refresh(providers: [.workbuddy]))
+        XCTAssertTrue(try index.search("newerbodyword").topics.isEmpty)
+        XCTAssertEqual(try index.search("olderbodyword").topics.map(\.id), ["shared"])
+    }
+}
+
+extension WorkBuddyTopicTests {
+    func testWatchIgnoresNestedSubagentBurstsButStillIndexesDirectTranscript() throws {
+        if ProcessInfo.processInfo.environment["CI"] != nil { throw XCTSkip("FSEvents delivery is verified locally") }
+        let root = try directory(), home = root.appendingPathComponent("home"), db = try database(home)
+        try session(db)
+        let file = try fixture(home)
+        let noise = file.deletingLastPathComponent().appendingPathComponent("topic-demo/subagents/child.jsonl")
+        try FileManager.default.createDirectory(at: noise.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: noise)
+        let suite = "workbuddy-nested-events-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = AITopicManager(defaults: defaults, url: root.appendingPathComponent("index/topics.sqlite"),
+                                     locations: .init(home: home), detectProviders: { [.workbuddy] })
+        func eventually(_ condition: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(8)
+            while Date() < deadline && !condition() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            return condition()
+        }
+        var passes = 0
+        manager.onStatusChange = { if manager.indexing { passes += 1 } }
+        manager.start(); defer { manager.stop() }
+        XCTAssertTrue(eventually { manager.count == 1 && !manager.indexing })
+        // Let setup-related WAL and directory notifications settle before measuring noise.
+        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        let start = passes
+        for i in 0..<4 {
+            let h = try FileHandle(forWritingTo: noise); try h.seekToEnd()
+            try h.write(contentsOf: rows([message("nestedignorenonsense", id: "ignored-\(i)")]))
+            try h.close()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(2.4))
+        XCTAssertEqual(passes - start, 0, "Excluded nested transcripts must not cause a new provider sweep")
+        let h = try FileHandle(forWritingTo: file); try h.seekToEnd()
+        try h.write(contentsOf: rows([message("directlyobservedword", id: "direct", role: "assistant")]))
+        try h.close()
+        XCTAssertTrue(eventually { (try? manager.readSearch("directlyobservedword", isCancelled: { false }).topics.count) == 1 })
+        XCTAssertTrue(try manager.readSearch("nestedignorenonsense", isCancelled: { false }).topics.isEmpty)
+    }
+}
+
+extension WorkBuddyTopicTests {
+    func testWatchProjectPathMatrixPreservesCoarseAndVisibilityEvents() {
+        for path in ["", "project", "project/", "project/file.jsonl", "project/topic.quickask", "project/topic.acp-session.json"] {
+            XCTAssertTrue(AITopicManager.isWorkBuddyProjectEvent(path[...]), path)
+        }
+        for path in ["project/notes.txt", "project/Sessions/file.jsonl", "project/topic/subagents/child.jsonl", "project/shared/arbitrary.quickask"] {
+            XCTAssertFalse(AITopicManager.isWorkBuddyProjectEvent(path[...]), path)
+        }
+    }
+}

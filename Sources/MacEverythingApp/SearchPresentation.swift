@@ -48,7 +48,7 @@ final class SearchPresentation {
 
     func matchesSearch(query: Query, options: SearchOptions, additionalOnly: Bool) -> Bool {
         guard submittedQuery.raw == query.raw, self.additionalOnly == additionalOnly, let previous = searchOptions else { return false }
-        return previous == options
+        return previous == options && submittedQuery.clauses == query.clauses
     }
 
     var query: Query { submittedQuery }

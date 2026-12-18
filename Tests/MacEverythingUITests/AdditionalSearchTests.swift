@@ -167,6 +167,36 @@ final class AdditionalSearchTests: XCTestCase {
         XCTAssertTrue(controller.footer.text.contains("150"))
         manager.stop()
     }
+    func testFileURLSearchAllowsCurrentTopicActionButNotStaleInput() throws {
+        _ = NSApplication.shared
+        let provider = Provider(), controller = SearchViewController(snapshot: true)
+        _ = controller.view; controller.additionalSearchProvider = provider
+        let input = "file:///tmp/existing%20topic"
+        controller.searchField.text = input; controller.startSearch()
+        XCTAssertTrue(eventually { controller.results.selectedAdditional?.detail == Query.normalizePaste(input) })
+        let copy = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "c", charactersIgnoringModifiers: "c",
+            isARepeat: false, keyCode: 8))
+        XCTAssertTrue(controller.handleKey(copy))
+        XCTAssertEqual(provider.copied, 1)
+        controller.searchField.text = "a different query"
+        XCTAssertTrue(controller.handleKey(copy))
+        XCTAssertEqual(provider.copied, 1)
+    }
+
+    func testFailedTopicOnlyQueryDoesNotKeepPreviousAllCategoryFileRows() throws {
+        _ = NSApplication.shared
+        let provider = ScopedProvider(), ctrl = SearchViewController(snapshot: true), fileSource = source()
+        _ = ctrl.view; ctrl.additionalSources = { [fileSource] }; ctrl.additionalSearchProvider = provider
+        ctrl.searchField.text = "shared"; ctrl.startSearch()
+        XCTAssertTrue(eventually { ctrl.results.result?.count == 21 })
+        provider.blockAndFailNextSearch()
+        ctrl.filters.select(FilterBar.names.count)
+        provider.gate.signal()
+        XCTAssertTrue(eventually { ctrl.footer.warning })
+        XCTAssertEqual(ctrl.results.result?.count, 0)
+    }
+
     func testTopicSelectionSurvivesRefreshAndFileRowsRemainFiles() throws {
         _ = NSApplication.shared
         let provider = Provider(), source = source(), query = Query.parse("shared")

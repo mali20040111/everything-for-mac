@@ -8,14 +8,14 @@ final class WorkBuddyTopicTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }; return url
     }
-    private func account(_ home: URL, uid: String = "owner", age: Double = 0) throws {
-        let url = home.appendingPathComponent(".workbuddy/storage/skeleton/account-snapshot.json")
+    private func account(_ home: URL, dir: String = ".workbuddy", uid: String = "owner", age: Double = 0) throws {
+        let url = home.appendingPathComponent("\(dir)/storage/skeleton/account-snapshot.json")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: ["primary":["version":1,"uid":uid,"nickname":"Test","type":"private","savedAt":(Date().timeIntervalSince1970 - age) * 1000]]).write(to: url, options: .atomic)
     }
-    private func database(_ home: URL) throws -> AITopicSQL {
-        try account(home)
-        let db = try AITopicSQL(home.appendingPathComponent(".workbuddy/workbuddy.db"))
+    private func database(_ home: URL, dir: String = ".workbuddy", uid: String = "owner") throws -> AITopicSQL {
+        try account(home, dir: dir, uid: uid)
+        let db = try AITopicSQL(home.appendingPathComponent("\(dir)/workbuddy.db"))
         try db.run("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE sessions(id TEXT PRIMARY KEY,cwd TEXT,user_id TEXT,title TEXT,custom_title TEXT,status TEXT,
@@ -35,12 +35,12 @@ final class WorkBuddyTopicTests: XCTestCase {
     private func message(_ text: String, id: String = "message-one", session: String = "topic-demo", type: String = "message", role: String = "user") -> [String: Any] {
         ["type":type,"id":id,"sessionId":session,"role":role,"content":[["type":role == "user" ? "input_text" : "output_text","text":text]]]
     }
-    private func fixture(_ home: URL, id: String = "topic-demo") throws -> URL {
-        let file = home.appendingPathComponent(".workbuddy/projects/demo/" + id + ".jsonl")
+    private func fixture(_ home: URL, dir: String = ".workbuddy", id: String = "topic-demo", userText: String = "humanfindword", assistantText: String = "assistantfindword") throws -> URL {
+        let file = home.appendingPathComponent("\(dir)/projects/demo/" + id + ".jsonl")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try rows([
-            message("humanfindword", session: id),
-            message("assistantfindword", id:"message-two", session:id, role:"assistant"),
+            message(userText, session: id),
+            message(assistantText, id:"message-two", session:id, role:"assistant"),
             message("reasoningprivateword", id:"message-three", session:id, type:"reasoning"),
             message("toolprivateword", id:"message-four", session:id, type:"function_call_result"),
             message("wrongsessionword", id:"message-five", session:"wrong-session")
@@ -199,6 +199,92 @@ final class WorkBuddyTopicTests: XCTestCase {
         XCTAssertTrue(eventually { found })
         try FileManager.default.removeItem(at:home.appendingPathComponent(".workbuddy/storage/skeleton/account-snapshot.json"))
         XCTAssertTrue(eventually { manager.count == 0 && !manager.indexing })
+    }
+
+    func testWorkBuddyAIRootAndDualEditionDeepLinks() throws {
+        let root = try directory(), home = root.appendingPathComponent("home")
+        // Simulate WorkBuddy AI installed while ~/.workbuddy exists with only a logs directory.
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".workbuddy/logs"), withIntermediateDirectories: true)
+        let aiDB = try database(home, dir: ".workbuddy-ai", uid: "ai-owner")
+        try session(aiDB, id: "ai-session", user: "ai-owner")
+        _ = try fixture(home, dir: ".workbuddy-ai", id: "ai-session", userText: "workbuddyaiqueryword", assistantText: "workbuddyaianswerword")
+        let indexURL = root.appendingPathComponent("index.sqlite")
+        let index = try AITopicIndex(url: indexURL)
+        let importer = AITopicIndexer(index: index, locations: .init(home: home))
+        try importer.refresh(providers: [.workbuddy])
+        let aiTopic = try XCTUnwrap(index.search("workbuddyaiqueryword").topics.first)
+        XCTAssertEqual(aiTopic.id, "ai-session")
+        XCTAssertEqual(aiTopic.desktopID, "workbuddy-ai")
+        XCTAssertEqual(aiTopic.workbuddyURL?.absoluteString, "workbuddy-ai://chat/ai-session")
+        XCTAssertEqual(AITopicActions.desktopURL(aiTopic)?.absoluteString, "workbuddy-ai://chat/ai-session")
+        XCTAssertEqual(aiTopic.resumeCommand, "open 'workbuddy-ai://chat/ai-session'")
+
+        // Verify AITopicManager exposes WorkBuddy AI topics through searchableProviders scope validation.
+        let manager = AITopicManager(url: indexURL, locations: .init(home: home), detectProviders: { [.workbuddy] })
+        XCTAssertEqual(try manager.readSearch("workbuddyaianswerword", isCancelled: { false }).topics.map(\.id), ["ai-session"])
+
+        // When both ~/.workbuddy and ~/.workbuddy-ai have active accounts, both editions are indexed with their respective deep link schemes.
+        let cnDB = try database(home, dir: ".workbuddy", uid: "cn-owner")
+        try session(cnDB, id: "cn-session", user: "cn-owner")
+        _ = try fixture(home, dir: ".workbuddy", id: "cn-session", userText: "workbuddycnqueryword", assistantText: "workbuddycnanswerword")
+        try importer.refresh(providers: [.workbuddy])
+        let cnTopic = try XCTUnwrap(index.search("workbuddycnqueryword").topics.first)
+        let aiTopicAgain = try XCTUnwrap(index.search("workbuddyaiqueryword").topics.first)
+        XCTAssertEqual(cnTopic.workbuddyURL?.absoluteString, "workbuddy://chat/cn-session")
+        XCTAssertEqual(aiTopicAgain.workbuddyURL?.absoluteString, "workbuddy-ai://chat/ai-session")
+        XCTAssertEqual(try index.count(providers: [.workbuddy]), 2)
+    }
+
+    func testWorkBuddyAIWatchUpdatesDatabaseAndNewMessages() throws {
+        if ProcessInfo.processInfo.environment["CI"] != nil { throw XCTSkip("FSEvents delivery is verified locally") }
+        let root = try directory(), home = root.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".workbuddy/logs"), withIntermediateDirectories: true)
+        let source = try database(home, dir: ".workbuddy-ai", uid: "ai-owner")
+        try session(source, id: "ai-watch", user: "ai-owner")
+        let file = try fixture(home, dir: ".workbuddy-ai", id: "ai-watch", userText: "initialaiword")
+        let suite = "maceverything-workbuddy-ai-watch-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let manager = AITopicManager(defaults: defaults, url: root.appendingPathComponent("index/index.sqlite"), locations: .init(home: home), detectProviders: { [.workbuddy] })
+        for provider in AITopicProvider.allCases where provider != .workbuddy { manager.setProviderEnabled(provider, enabled: false) }
+        func eventually(_ body: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(5)
+            while !body() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }; return body()
+        }
+        manager.start(); defer { manager.stop() }
+        XCTAssertTrue(eventually { manager.count == 1 && !manager.indexing })
+        var found = false
+        manager.onChange = { manager.search("watchedaiappendword", provider: .workbuddy) { if case .success(let result) = $0 { found = !result.topics.isEmpty } } }
+        let handle = try FileHandle(forWritingTo: file); try handle.seekToEnd()
+        try handle.write(contentsOf: rows([message("watchedaiappendword", id: "watched-ai", session: "ai-watch")])); try handle.close()
+        XCTAssertTrue(eventually { found })
+    }
+
+    func testMultiRootPartialDatabaseFailureAndBlankEnvAndCustomScheme() throws {
+        let root = try directory(), home = root.appendingPathComponent("home")
+        let brokenCN = try database(home, dir: ".workbuddy", uid: "cn-owner")
+        try brokenCN.run("ALTER TABLE sessions RENAME TO broken_sessions")
+        let healthyAI = try database(home, dir: ".workbuddy-ai", uid: "ai-owner")
+        try session(healthyAI, id: "healthy-ai", user: "ai-owner")
+        _ = try fixture(home, dir: ".workbuddy-ai", id: "healthy-ai", userText: "partialsurvivorword")
+
+        let index = try AITopicIndex(url: root.appendingPathComponent("index.sqlite"))
+        let importer = AITopicIndexer(index: index, locations: .init(home: home))
+        XCTAssertThrowsError(try importer.refresh(providers: [.workbuddy]))
+        XCTAssertEqual(try index.search("partialsurvivorword").topics.map(\.id), ["healthy-ai"])
+
+        let resolved = AITopicLocations.resolved(home: home, environment: ["WORKBUDDY_CONFIG_DIR": "   "])
+        XCTAssertEqual(resolved.workbuddy.standardizedFileURL.path, home.appendingPathComponent(".workbuddy").standardizedFileURL.path)
+
+        let aiApp = root.appendingPathComponent("WorkBuddy AI.app")
+        let contents = aiApp.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist = ["CFBundleIdentifier": "com.workbuddy.workbuddy-ai", "CFBundleName": "WorkBuddy AI", "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        let customDir = root.appendingPathComponent("custom-wb-dir")
+        let scheme = WorkBuddyTopicImporter.desktopScheme(for: customDir) { id in
+            id == "com.workbuddy.workbuddy-ai" ? aiApp : nil
+        }
+        XCTAssertEqual(scheme, "workbuddy-ai")
     }
 
     func testLocalWorkBuddyReadOnlySmoke() throws {

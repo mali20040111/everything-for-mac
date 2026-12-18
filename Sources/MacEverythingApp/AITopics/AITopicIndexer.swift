@@ -7,6 +7,13 @@ public struct AITopicLocations {
     public var claude: URL
     public var claudeDesktop: URL
     public var workbuddy: URL
+    public var workbuddyAI: URL?
+    public var workbuddyRoots: [URL] {
+        if let workbuddyAI, workbuddyAI.standardizedFileURL.path != workbuddy.standardizedFileURL.path {
+            return [workbuddy, workbuddyAI]
+        }
+        return [workbuddy]
+    }
     public var antigravity: URL
     public var harness: URL
     public var cursor: URL
@@ -17,6 +24,7 @@ public struct AITopicLocations {
         self.claude = claude ?? home.appendingPathComponent(".claude")
         claudeDesktop = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
         self.workbuddy = workbuddy ?? home.appendingPathComponent(".workbuddy")
+        self.workbuddyAI = workbuddy == nil ? home.appendingPathComponent(".workbuddy-ai") : nil
         self.antigravity = antigravity ?? home.appendingPathComponent(".gemini/antigravity")
         self.harness = harness ?? home.appendingPathComponent(".dsh")
         self.cursor = cursor ?? home.appendingPathComponent("Library/Application Support/Cursor")
@@ -30,16 +38,23 @@ public struct AITopicLocations {
             self.opencode = fallbackOpenCode
         }
     }
+    private static func envURL(_ environment: [String: String], _ key: String) -> URL? {
+        guard let raw = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        return URL(fileURLWithPath: NSString(string: raw).expandingTildeInPath)
+    }
+    public static func resolved(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                environment: [String: String] = ProcessInfo.processInfo.environment) -> AITopicLocations {
+        .init(home: home,
+              codex: envURL(environment, "CODEX_HOME"),
+              claude: envURL(environment, "CLAUDE_CONFIG_DIR"),
+              workbuddy: envURL(environment, "WORKBUDDY_CONFIG_DIR"),
+              antigravity: envURL(environment, "ANTIGRAVITY_HOME"),
+              harness: envURL(environment, "DSH_HOME"),
+              cursor: envURL(environment, "CURSOR_DATA_DIR"),
+              opencode: envURL(environment, "OPENCODE_DATA_DIR"))
+    }
     public static var local: AITopicLocations {
-        let environment = ProcessInfo.processInfo.environment
-        return .init(home: FileManager.default.homeDirectoryForCurrentUser,
-                     codex: environment["CODEX_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     claude: environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     workbuddy: environment["WORKBUDDY_CONFIG_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     antigravity: environment["ANTIGRAVITY_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     harness: environment["DSH_HOME"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     cursor: environment["CURSOR_DATA_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
-                     opencode: environment["OPENCODE_DATA_DIR"].map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) })
+        resolved()
     }
 }
 
@@ -51,6 +66,7 @@ struct AITopicMessage {
 struct AITopicCodexDiscoveryMetrics: Equatable {
     var enumeratedJSONLFiles = 0
     var canonicalHistoryPathsSkipped = 0
+    var compressedStreamsOpened = 0
     var cachedHeadersReused = 0
     var headerBytesRead = 0
     var headersParsed = 0
@@ -153,6 +169,9 @@ public final class AITopicIndexer {
         let modifiedNanoseconds: Int64
         let changedSeconds: Int64
         let changedNanoseconds: Int64
+        var compressedCursorPrefix: String {
+            "zstd1:\(device):\(inode):\(size):\(modifiedSeconds):\(modifiedNanoseconds):\(changedSeconds):\(changedNanoseconds)|"
+        }
     }
     private struct CodexHeader {
         let stamp: CodexFileStamp
@@ -346,7 +365,7 @@ public final class AITopicIndexer {
 
     private func runExternalImporter(_ provider: AITopicProvider, metadataOnly: Bool, progress: () -> Void) throws {
         switch provider {
-        case .workbuddy: try WorkBuddyTopicImporter(index: index, root: locations.workbuddy, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
+        case .workbuddy: try WorkBuddyTopicImporter(index: index, roots: locations.workbuddyRoots, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         case .antigravity: try AntigravityTopicImporter(index: index, root: locations.antigravity, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         case .harness: try HarnessTopicImporter(index: index, root: locations.harness, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
         case .cursor: try CursorTopicImporter(index: index, root: locations.cursor, checkpoint: checkCancellation).refresh(metadataOnly: metadataOnly, progress: progress)
@@ -451,7 +470,7 @@ public final class AITopicIndexer {
         hasCodexMetadata = true
         let time = columns.contains("updated_at_ms") ? "COALESCE(updated_at_ms/1000.0,\(column("updated_at", "0")),0)" : column("updated_at", "0")
         let title = columns.contains("name") ? "COALESCE(NULLIF(name,''),title,'')" : "COALESCE(title,'')"
-        let s = try source.prepare("SELECT id,\(title),\(column("cwd", "''")),\(time),\(column("rollout_path", "''")),\(column("archived", "0")),\(column("first_user_message", "''")),\(column("thread_source", "''")),\(column("source", "''")) FROM threads ORDER BY \(time) DESC")
+        let s = try source.prepare("SELECT id,\(title),\(column("cwd", "''")),\(time) AS effective_time,\(column("rollout_path", "''")),\(column("archived", "0")),\(column("first_user_message", "''")),\(column("thread_source", "''")),\(column("source", "''")) FROM threads ORDER BY effective_time DESC")
         var result: [AITopic] = []
         var nextRows: [String: CodexMetadataCacheEntry] = [:]
         var pendingUpserts: [AITopic] = []
@@ -621,9 +640,14 @@ public final class AITopicIndexer {
             codexHistoryPlan = plan
         }
         if plan.paths == nil {
-            // Older versions persist only JSONL. Also discover transcripts absent from the metadata DB.
+            // State may still reference the plain path after a rollout was compressed.
             var paths = plan.metadata.filter { !plan.imported.contains($0.id) && !$0.transcript.isEmpty }
-                .map { URL(fileURLWithPath: Self.normalizedPath($0.transcript, relativeTo: locations.codex)) }
+                .map {
+                    let url = URL(fileURLWithPath: Self.normalizedPath($0.transcript, relativeTo: locations.codex))
+                    let compressed = url.appendingPathExtension("zst")
+                    if url.pathExtension == "jsonl", !files.fileExists(atPath: url.path), files.fileExists(atPath: compressed.path) { return compressed }
+                    return url
+                }
             for root in ["sessions", "archived_sessions"] {
                 let directory = locations.codex.appendingPathComponent(root)
                 do {
@@ -634,7 +658,7 @@ public final class AITopicIndexer {
                     }
                     for case let url as URL in enumerator {
                         try checkCancellation()
-                        if url.pathExtension == "jsonl" { paths.append(url) }
+                        if url.pathExtension == "jsonl" || CodexZstdRollout.isCompressed(url) { paths.append(url) }
                     }
                 } catch {
                     let nsError = error as NSError
@@ -644,9 +668,11 @@ public final class AITopicIndexer {
                 }
             }
             var datedPaths: [(url: URL, modified: Double)] = []
-            let uniquePaths = Set(paths)
+            let uniquePaths = Set(paths.map(\.standardizedFileURL))
             datedPaths.reserveCapacity(uniquePaths.count)
             for path in uniquePaths {
+                // During rotation both siblings can exist. The editable plain file is authoritative.
+                if CodexZstdRollout.isCompressed(path), uniquePaths.contains(path.deletingPathExtension()) { continue }
                 datedPaths.append((path, Self.modified(path)))
                 lastCodexDiscoveryMetrics.codexHistorySortDateLookups += 1
             }
@@ -673,7 +699,9 @@ public final class AITopicIndexer {
         lastCodexDiscoveryMetrics.enumeratedJSONLFiles += 1
         let path = Self.normalizedPath(url.path, relativeTo: locations.codex)
         plan.currentPaths.insert(path)
-        if plan.canonicalHistoryPaths.contains(path) {
+        let compressed = CodexZstdRollout.isCompressed(url)
+        let siblingPath = compressed ? String(path.dropLast(4)) : path + ".zst"
+        if plan.canonicalHistoryPaths.contains(path) || plan.canonicalHistoryPaths.contains(siblingPath) {
             lastCodexDiscoveryMetrics.canonicalHistoryPathsSkipped += 1
             return
         }
@@ -685,17 +713,40 @@ public final class AITopicIndexer {
             if code != ENOENT && code != ENOTDIR { completeProviders.remove(.codex) }
             return
         }
+        var stream: CodexZstdRollout?
+        defer { stream?.close() }
+        func decoder() throws -> CodexZstdRollout {
+            if let stream { return stream }
+            let opened = try CodexZstdRollout(url)
+            lastCodexDiscoveryMetrics.compressedStreamsOpened += 1
+            stream = opened
+            return opened
+        }
         let cached = codexHeaders[path]
         let header: CodexHeader
         if let cached, cached.stamp == stamp {
             header = cached
             lastCodexDiscoveryMetrics.cachedHeadersReused += 1
+        } else if compressed, let cursor = try index.cursor(url.path),
+                  cursor.identity.hasPrefix(stamp.compressedCursorPrefix),
+                  let owner = try index.topic("codex:" + String(cursor.identity.dropFirst(stamp.compressedCursorPrefix.count))) {
+            // Nothing was appended to this immutable frame. Reopening the app should not spawn
+            // a decoder just to recover the same session ID.
+            header = CodexHeader(stamp: stamp, sessionID: owner.id, project: owner.project,
+                                 isSubagent: false, transcriptImported: true)
+            codexHeaders[path] = header
+            lastCodexDiscoveryMetrics.cachedHeadersReused += 1
         } else {
             let firstLine: Data
             do {
-                let read = try Self.readCodexFirstLine(url)
+                let read = try compressed ? decoder().header() : Self.readCodexFirstLine(url)
                 firstLine = read.line
                 lastCodexDiscoveryMetrics.headerBytesRead += read.bytesRead
+            } catch CodexZstdRollout.Failure.unavailable {
+                // Optional local zstd decoder is absent: keep any previously indexed frame
+                // protected, but do not block reconciliation of ordinary Codex transcripts.
+                if (try? index.cursor(url.path)) != nil { completeProviders.remove(.codex) }
+                return
             } catch {
                 let nsError = error as NSError
                 if nsError.domain != NSCocoaErrorDomain || ![NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(nsError.code) {
@@ -706,6 +757,10 @@ public final class AITopicIndexer {
             lastCodexDiscoveryMetrics.headersParsed += 1
             let object = (try? JSONSerialization.jsonObject(with: firstLine)) as? [String: Any]
             let payload = object?["type"] as? String == "session_meta" ? object?["payload"] as? [String: Any] : nil
+            if compressed, payload?["id"] as? String == nil {
+                // Do not reconcile a previously indexed source out of existence on a partial rewrite.
+                completeProviders.remove(.codex); return
+            }
             let source = payload?["source"] as? [String: Any]
             header = CodexHeader(stamp: stamp, sessionID: payload?["id"] as? String,
                                  project: payload?["cwd"] as? String ?? "", isSubagent: source?["subagent"] != nil,
@@ -733,13 +788,41 @@ public final class AITopicIndexer {
         if plan.hasMetadata, plan.metadataByKey[topic.key].map({ $0 != topic }) == true {
             codexMetadataDirtyKeys.insert(topic.key)
         }
-        try index.upsert(topic)
         // Reuse only a completed import. Metadata remains authoritative when its title or archive state changes.
-        if !(header.transcriptImported && persisted?.transcript == url.path) {
-            try transcript(url, topic: &topic, clearDerivedFieldsOnRewrite: !plan.hasMetadata)
-            if completeProviders.contains(.codex), var updated = codexHeaders[path] {
-                updated.transcriptImported = true; codexHeaders[path] = updated
+        // The metadata pass can write the old uncompressed rollout path back into a topic.
+        // A verified immutable cursor is still authoritative if that sibling no longer exists.
+        let previousPath = persisted?.transcript
+        let matchesSource = previousPath == url.path || (compressed && previousPath.map { Self.normalizedPath($0, relativeTo: locations.codex) == siblingPath } == true && !files.fileExists(atPath: siblingPath))
+        let reuse = header.transcriptImported && matchesSource
+        var fileImported = false
+        if compressed && !reuse {
+            do {
+                let reader = try decoder()
+                try index.transaction {
+                    try index.upsert(topic)
+                    try index.removeMessages(topic.key, prefix: "file:")
+                    if !plan.hasMetadata { topic.title = ""; topic.excerpt = "" }
+                    try reader.forEachRecord(checkpoint: checkCancellation) { line, offset in
+                        try consume(line, offset: offset, topic: &topic)
+                    }
+                    guard case .success(let after) = Self.codexFileStamp(url), after == stamp else { throw CodexZstdRollout.Failure.changed }
+                    try index.upsert(topic)
+                    try index.cursor(url.path, identity: stamp.compressedCursorPrefix + id, offset: stamp.size, topic: topic.key, kind: "file")
+                }
+                fileImported = true
+            } catch CodexZstdRollout.Failure.unavailable {
+                if (try? index.cursor(url.path)) != nil { completeProviders.remove(.codex) }
+                return
+            } catch is CodexZstdRollout.Failure {
+                // A changed or damaged frame is not a deletion.
+                completeProviders.remove(.codex); return
             }
+        } else {
+            try index.upsert(topic)
+            if !reuse { fileImported = try transcript(url, topic: &topic, clearDerivedFieldsOnRewrite: !plan.hasMetadata) }
+        }
+        if !reuse, fileImported, var updated = codexHeaders[path] {
+            updated.transcriptImported = true; codexHeaders[path] = updated
         }
         if plan.hasMetadata, plan.metadataByKey[topic.key].map({ $0 != topic }) == true {
             codexMetadataDirtyKeys.insert(topic.key)
@@ -748,9 +831,10 @@ public final class AITopicIndexer {
         plan.imported.insert(id)
         if order % 8 == 0 { progress() }
     }
-    private func transcript(_ url: URL, topic: inout AITopic, clearDerivedFieldsOnRewrite: Bool = false) throws {
+    @discardableResult
+    private func transcript(_ url: URL, topic: inout AITopic, clearDerivedFieldsOnRewrite: Bool = false) throws -> Bool {
         guard let attributes = try? files.attributesOfItem(atPath: url.path), let size = attributes[.size] as? NSNumber,
-              let handle = try? FileHandle(forReadingFrom: url) else { completeProviders.remove(topic.provider); return }
+              let handle = try? FileHandle(forReadingFrom: url) else { completeProviders.remove(topic.provider); return false }
         defer { try? handle.close() }
         let cursor = try index.cursor(url.path)
         let inode = (attributes[.systemFileNumber] as? NSNumber)?.stringValue ?? "0"
@@ -765,7 +849,7 @@ public final class AITopicIndexer {
                 if Self.hash(prefix) == fields[2], Self.hash(tail) == fields[5], size.int64Value > cursor.offset || fields[3] == stamp { offset = cursor.offset }
             }
         }
-        if offset == size.int64Value && (size.int64Value > 0 || cursor?.offset == 0) { return }
+        if offset == size.int64Value && (size.int64Value > 0 || cursor?.offset == 0) { return true }
         try handle.seek(toOffset: UInt64(offset))
         var buffer = Data(), position = offset
         try index.transaction {
@@ -803,6 +887,7 @@ public final class AITopicIndexer {
             let tail = try handle.read(upToCount: length) ?? Data()
             try index.cursor(url.path, identity: inode + ":" + String(length) + ":" + Self.hash(prefix) + ":" + stamp + ":" + String(length) + ":" + Self.hash(tail), offset: position, topic: topic.key, kind: "file")
         }
+        return true
     }
     private func consume(_ line: Data.SubSequence, offset: Int64, topic: inout AITopic) throws {
         guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }

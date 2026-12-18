@@ -175,7 +175,7 @@ final class AITopicManager: ObservableObject {
         canonicalRoots = [
             .antigravity: [Self.canonicalPath(locations.antigravity.path)],
             .harness: [Self.canonicalPath(locations.harness.path)],
-            .workbuddy: [Self.canonicalPath(locations.workbuddy.path)],
+            .workbuddy: locations.workbuddyRoots.map { Self.canonicalPath($0.path) },
             .claude: [Self.canonicalPath(locations.claude.path), Self.canonicalPath(locations.claudeDesktop.path)],
             .codex: [Self.canonicalPath(locations.codex.path)],
             .cursor: [Self.canonicalPath(locations.cursor.appendingPathComponent("User/globalStorage").path)],
@@ -185,7 +185,7 @@ final class AITopicManager: ObservableObject {
         var roots: [String] = []
         if providers.contains(.codex) { roots.append(locations.codex.path) }
         if providers.contains(.claude) { roots.append(contentsOf: [locations.claude.path, locations.claudeDesktop.path]) }
-        if providers.contains(.workbuddy) { roots.append(locations.workbuddy.path) }
+        if providers.contains(.workbuddy) { roots.append(contentsOf: locations.workbuddyRoots.map(\.path)) }
         if providers.contains(.antigravity) { roots.append(locations.antigravity.path) }
         if providers.contains(.harness) { roots.append(locations.harness.path) }
         if providers.contains(.cursor) { roots.append(locations.cursor.appendingPathComponent("User/globalStorage").path) }
@@ -220,9 +220,13 @@ final class AITopicManager: ObservableObject {
             }
         }
         if providers.contains(.workbuddy) {
+            let dirs = locations.workbuddyRoots.map(\.path)
+            let files = locations.workbuddyRoots.flatMap { root in
+                [root.appendingPathComponent("workbuddy.db").path, root.appendingPathComponent("workbuddy.db-wal").path]
+            }
             databaseWatchers[.workbuddy] = AITopicFileWatcher(
-                directories: [locations.workbuddy.path],
-                files: [locations.workbuddy.appendingPathComponent("workbuddy.db").path, locations.workbuddy.appendingPathComponent("workbuddy.db-wal").path],
+                directories: dirs,
+                files: files,
                 queue: eventQueue
             ) { [weak self] in
                 DispatchQueue.main.async { [weak self] in self?.requestRefresh(providers: [.workbuddy]) }
@@ -271,9 +275,11 @@ final class AITopicManager: ObservableObject {
             return path == root || path.hasPrefix(root + "/sessions/") || path == root + "/sessions"
                 || path.hasPrefix(root + "/storages/session_projcache/")
         case .workbuddy:
-            return path == root || path == root + "/projects" || path.hasPrefix(root + "/projects/")
-                || path == root + "/storage" || path == root + "/storage/skeleton" || path == root + "/storage/skeleton/account-snapshot.json"
-                || path == root + "/workbuddy.db" || path == root + "/workbuddy.db-wal"
+            return roots.contains { root in
+                path == root || path == root + "/projects" || path.hasPrefix(root + "/projects/")
+                    || path == root + "/storage" || path == root + "/storage/skeleton" || path == root + "/storage/skeleton/account-snapshot.json"
+                    || path == root + "/workbuddy.db" || path == root + "/workbuddy.db-wal"
+            }
         case .claude:
             let desktop = roots.count > 1 ? roots[1] : ""
             return path == root || (!desktop.isEmpty && (path == desktop || path.hasPrefix(desktop + "/")))
@@ -623,7 +629,7 @@ final class AITopicManager: ObservableObject {
         #endif
         guard selected.contains(.workbuddy) else { return selected }
         var result = selected
-        let current = WorkBuddyTopicImporter.account(in: locations.workbuddy)
+        let current = WorkBuddyTopicImporter.accountScope(in: locations.workbuddyRoots)
         if current == nil || current != (try? index.scope(.workbuddy)) { result.remove(.workbuddy) }
         return result
     }

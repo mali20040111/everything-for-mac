@@ -3,14 +3,19 @@ import Foundation
 /// The desktop database owns visibility. Orphan logs and nested subagents are never imported.
 final class WorkBuddyTopicImporter {
     private struct Log { let url: URL; let sessionID: String }
+    private struct LoadedTopic { let topic: AITopic; let log: Log? }
     private let index: AITopicIndex
-    private let root: URL
+    private let roots: [URL]
     private let checkpoint: () throws -> Void
     private let files = FileManager.default
     private var complete = true
 
-    init(index: AITopicIndex, root: URL, checkpoint: @escaping () throws -> Void) {
-        self.index = index; self.root = root; self.checkpoint = checkpoint
+    convenience init(index: AITopicIndex, root: URL, checkpoint: @escaping () throws -> Void) {
+        self.init(index: index, roots: [root], checkpoint: checkpoint)
+    }
+
+    init(index: AITopicIndex, roots: [URL], checkpoint: @escaping () throws -> Void) {
+        self.index = index; self.roots = roots; self.checkpoint = checkpoint
     }
 
     private func children(_ url: URL) -> [URL] {
@@ -36,71 +41,137 @@ final class WorkBuddyTopicImporter {
         return uid
     }
 
+    static func desktopScheme(
+        for root: URL,
+        application: ((String) -> URL?)? = nil
+    ) -> String {
+        let name = root.lastPathComponent.lowercased()
+        if name.contains("workbuddy-ai") { return "workbuddy-ai" }
+        if name == ".workbuddy" { return "" }
+        // Custom WORKBUDDY_CONFIG_DIR: infer international edition when only WorkBuddy AI is installed.
+        let hasCN: Bool
+        let hasAI: Bool
+        if let application {
+            hasCN = AITopicInstallation.applicationURL(forBundleID: "com.tencent.workbuddy.mac", application: application) != nil
+            hasAI = AITopicInstallation.applicationURL(forBundleID: "com.workbuddy.workbuddy-ai", application: application) != nil
+        } else {
+            hasCN = AITopicInstallation.applicationURL(forBundleID: "com.tencent.workbuddy.mac") != nil
+            hasAI = AITopicInstallation.applicationURL(forBundleID: "com.workbuddy.workbuddy-ai") != nil
+        }
+        return (!hasCN && hasAI) ? "workbuddy-ai" : ""
+    }
+
+    static func accountScope(in roots: [URL]) -> String? {
+        var entries: [String] = []
+        for root in roots {
+            if let uid = account(in: root) {
+                entries.append(root.standardizedFileURL.path + "=" + uid)
+            }
+        }
+        return entries.isEmpty ? nil : entries.joined(separator: "\n")
+    }
+
     func refresh(metadataOnly: Bool = false, progress: () -> Void) throws {
         try checkpoint()
-        let accountID = Self.account(in: root)
-        try index.synchronizeScope(accountID ?? "", provider: .workbuddy)
-        guard let uid = accountID else {
+        let activeRoots: [(root: URL, uid: String)] = roots.compactMap { root in
+            guard let uid = Self.account(in: root) else { return nil }
+            return (root, uid)
+        }
+        let scope = activeRoots.map { $0.root.standardizedFileURL.path + "=" + $0.uid }.joined(separator: "\n")
+        try index.synchronizeScope(scope, provider: .workbuddy)
+        guard !activeRoots.isEmpty else {
             // Logout, expired account hints and damaged snapshots must not expose another account's cache.
             try index.reconcile(provider: .workbuddy, topics: [], files: [])
             return
         }
-        let database = root.appendingPathComponent("workbuddy.db")
-        let source = try AITopicSQL.openReadOnlySource(database)
-        let columns = try source.columns("sessions")
-        guard ["id", "cwd", "user_id", "title", "status", "created_at", "updated_at", "deleted_at"].allSatisfy(columns.contains) else {
-            throw AITopicError.database("Unsupported WorkBuddy session database")
-        }
-        let column: (String, String) -> String = { columns.contains($0) ? "COALESCE(\($0),\($1))" : $1 }
-        // Local desktop conversations only. Cloud tombstones have different semantics and are not logs.
-        let transport = columns.contains("transport") ? "AND transport='local'" : ""
-        let statement = try source.prepare("""
-            SELECT id,cwd,COALESCE(NULLIF(\(column("custom_title", "''")),''),title,''),
-              MAX(updated_at,\(column("last_activity_at", "0")),created_at),status,\(column("session_settings", "''"))
-            FROM sessions WHERE deleted_at IS NULL AND (user_id=? OR user_id='') \(transport)
-            ORDER BY updated_at DESC
-            """)
-        statement.bind([uid])
-        var topics: [AITopic] = []
-        while try statement.next() {
+        var loadedByKey: [String: LoadedTopic] = [:]
+        var orderedKeys: [String] = []
+        var databaseError: Error?
+        var succeededRoots = 0
+        for (root, uid) in activeRoots {
             try checkpoint()
-            let id = statement.text(0)
-            guard id.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil else { continue }
-            let settings = statement.text(5)
-            if !settings.isEmpty {
-                guard let value = try? JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any] else { continue }
-                if (value["conversationTags"] as? [String: Any])?["wbQuickAsk"] as? String == "1" { continue }
-            }
-            topics.append(AITopic(id: id, provider: .workbuddy,
-                title: String(statement.text(2).prefix(120)).replacingOccurrences(of: "\n", with: " "),
-                project: statement.text(1), modified: statement.double(3) / 1000,
-                archived: statement.text(4).lowercased() == "archived"))
-        }
-        var logs: [String: Log] = [:], aliases: [String: Log] = [:], quickAsk = Set<String>()
-        for project in children(root.appendingPathComponent("projects")) where (try? project.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            for url in children(project) {
-                try checkpoint()
-                if url.pathExtension == "quickask" { quickAsk.insert(url.deletingPathExtension().lastPathComponent) }
-                if url.lastPathComponent.hasSuffix(".acp-session.json"),
-                   let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4096,
-                   let data = try? Data(contentsOf: url), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let alias = object["acpSessionId"] as? String,
-                   alias.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil {
-                    let file = project.appendingPathComponent(alias + ".jsonl")
-                    if Self.isRegularLog(file) {
-                        let id = String(url.lastPathComponent.dropLast(".acp-session.json".count))
-                        aliases[id] = Log(url: file, sessionID: alias)
-                    }
+            let database = root.appendingPathComponent("workbuddy.db")
+            guard files.fileExists(atPath: database.path) else { continue }
+            var rootTopics: [AITopic] = []
+            do {
+                let source = try AITopicSQL.openReadOnlySource(database)
+                let columns = try source.columns("sessions")
+                guard ["id", "cwd", "user_id", "title", "status", "created_at", "updated_at", "deleted_at"].allSatisfy(columns.contains) else {
+                    throw AITopicError.database("Unsupported WorkBuddy session database")
                 }
-                guard url.pathExtension == "jsonl" else { continue }
-                guard Self.isRegularLog(url) else { continue }
-                let id = url.deletingPathExtension().lastPathComponent
-                if let old = logs[id], Self.modified(old.url) >= Self.modified(url) { continue }
-                logs[id] = Log(url: url, sessionID: id)
+                let column: (String, String) -> String = { columns.contains($0) ? "COALESCE(\($0),\($1))" : $1 }
+                // Local desktop conversations only. Cloud tombstones have different semantics and are not logs.
+                let transport = columns.contains("transport") ? "AND transport='local'" : ""
+                let statement = try source.prepare("""
+                    SELECT id,cwd,COALESCE(NULLIF(\(column("custom_title", "''")),''),title,''),
+                      MAX(updated_at,\(column("last_activity_at", "0")),created_at),status,\(column("session_settings", "''"))
+                    FROM sessions WHERE deleted_at IS NULL AND (user_id=? OR user_id='') \(transport)
+                    ORDER BY updated_at DESC
+                    """)
+                statement.bind([uid])
+                let desktopID = Self.desktopScheme(for: root)
+                while try statement.next() {
+                    try checkpoint()
+                    let id = statement.text(0)
+                    guard id.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil else { continue }
+                    let settings = statement.text(5)
+                    if !settings.isEmpty {
+                        guard let value = try? JSONSerialization.jsonObject(with: Data(settings.utf8)) as? [String: Any] else { continue }
+                        if (value["conversationTags"] as? [String: Any])?["wbQuickAsk"] as? String == "1" { continue }
+                    }
+                    rootTopics.append(AITopic(id: id, provider: .workbuddy,
+                        title: String(statement.text(2).prefix(120)).replacingOccurrences(of: "\n", with: " "),
+                        project: statement.text(1), modified: statement.double(3) / 1000,
+                        desktopID: desktopID,
+                        archived: statement.text(4).lowercased() == "archived"))
+                }
+                succeededRoots += 1
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                complete = false
+                databaseError = databaseError ?? error
+                continue
+            }
+            var logs: [String: Log] = [:], aliases: [String: Log] = [:], quickAsk = Set<String>()
+            for project in children(root.appendingPathComponent("projects")) where (try? project.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                for url in children(project) {
+                    try checkpoint()
+                    if url.pathExtension == "quickask" { quickAsk.insert(url.deletingPathExtension().lastPathComponent) }
+                    if url.lastPathComponent.hasSuffix(".acp-session.json"),
+                       let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4096,
+                       let data = try? Data(contentsOf: url), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let alias = object["acpSessionId"] as? String,
+                       alias.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil {
+                        let file = project.appendingPathComponent(alias + ".jsonl")
+                        if Self.isRegularLog(file) {
+                            let id = String(url.lastPathComponent.dropLast(".acp-session.json".count))
+                            aliases[id] = Log(url: file, sessionID: alias)
+                        }
+                    }
+                    guard url.pathExtension == "jsonl" else { continue }
+                    guard Self.isRegularLog(url) else { continue }
+                    let id = url.deletingPathExtension().lastPathComponent
+                    if let old = logs[id], Self.modified(old.url) >= Self.modified(url) { continue }
+                    logs[id] = Log(url: url, sessionID: id)
+                }
+            }
+            for (id, alias) in aliases where logs[id] == nil { logs[id] = alias }
+            rootTopics.removeAll { quickAsk.contains($0.id) }
+            for topic in rootTopics {
+                let entry = LoadedTopic(topic: topic, log: logs[topic.id])
+                if let existing = loadedByKey[topic.key] {
+                    if topic.modified >= existing.topic.modified {
+                        loadedByKey[topic.key] = entry
+                    }
+                } else {
+                    orderedKeys.append(topic.key)
+                    loadedByKey[topic.key] = entry
+                }
             }
         }
-        for (id, alias) in aliases where logs[id] == nil { logs[id] = alias }
-        topics.removeAll { quickAsk.contains($0.id) }
+        if succeededRoots == 0, let databaseError { throw databaseError }
+        var items = orderedKeys.compactMap { loadedByKey[$0] }
         var seen = Set<String>()
         // Preserve file bodies on enumeration failure, but still reconcile authoritative deletion and archives.
         if !complete {
@@ -108,33 +179,40 @@ final class WorkBuddyTopicImporter {
             while try cursors.next() { seen.insert(cursors.text(0)) }
         }
         try index.transaction {
-            for i in topics.indices {
+            for i in items.indices {
                 try checkpoint()
-                let cached = try index.topic(topics[i].key)
-                if let log = logs[topics[i].id] {
-                    topics[i].transcript = log.url.path; seen.insert(log.url.path)
-                    topics[i].excerpt = cached?.excerpt ?? ""
+                var topic = items[i].topic
+                let cached = try index.topic(topic.key)
+                if let log = items[i].log {
+                    topic.transcript = log.url.path; seen.insert(log.url.path)
+                    topic.excerpt = cached?.excerpt ?? ""
                 } else if !complete {
-                    topics[i].transcript = cached?.transcript ?? ""; topics[i].excerpt = cached?.excerpt ?? ""
+                    topic.transcript = cached?.transcript ?? ""; topic.excerpt = cached?.excerpt ?? ""
                 }
-                try index.upsert(topics[i])
+                items[i] = LoadedTopic(topic: topic, log: items[i].log)
+                try index.upsert(topic)
             }
         }
-        try index.reconcile(provider: .workbuddy, topics: Set(topics.map(\.key)), files: seen)
+        if databaseError == nil {
+            try index.reconcile(provider: .workbuddy, topics: Set(items.map(\.topic.key)), files: seen)
+        }
         progress()
         if metadataOnly {
+            if let databaseError { throw databaseError }
             if !complete { throw AITopicError.database("Cannot read some WorkBuddy conversation files") }
             return
         }
         var damaged = !complete
-        for var topic in topics {
+        for item in items {
             try checkpoint()
-            guard let log = logs[topic.id] else { continue }
+            guard let log = item.log else { continue }
+            var topic = item.topic
             do { try importLog(log.url, sessionID: log.sessionID, topic: &topic) }
             catch is CancellationError { throw CancellationError() }
             catch { damaged = true }
             progress()
         }
+        if let databaseError { throw databaseError }
         if damaged { throw AITopicError.database("Cannot read some WorkBuddy conversation files") }
     }
 

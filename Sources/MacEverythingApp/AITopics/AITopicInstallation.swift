@@ -10,6 +10,40 @@ enum AITopicInstallation {
         .cursor: "com.todesktop.230313mzl4w4u92",
         .opencode: "ai.opencode.desktop"
     ]
+    static let alternateBundleIdentifiers: [AITopicProvider: [String]] = [
+        .workbuddy: ["com.workbuddy.workbuddy-ai"]
+    ]
+
+    static func allBundleIdentifiers(for provider: AITopicProvider) -> [String] {
+        var ids: [String] = []
+        if let primary = bundleIdentifiers[provider] { ids.append(primary) }
+        if let alternates = alternateBundleIdentifiers[provider] { ids.append(contentsOf: alternates) }
+        return ids
+    }
+
+    static func applicationURL(
+        forBundleID id: String,
+        application: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    ) -> URL? {
+        let files = FileManager.default
+        guard let url = application(id),
+              files.fileExists(atPath: url.path),
+              !url.resolvingSymlinksInPath().pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }),
+              Bundle(url: url)?.bundleIdentifier == id else { return nil }
+        return url
+    }
+
+    static func applicationURL(
+        for provider: AITopicProvider,
+        application: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    ) -> URL? {
+        for id in allBundleIdentifiers(for: provider) {
+            if let url = applicationURL(forBundleID: id, application: application) {
+                return url
+            }
+        }
+        return nil
+    }
 
     static func installed(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                           environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -19,10 +53,7 @@ enum AITopicInstallation {
                           }) -> Set<AITopicProvider> {
         let files = FileManager.default
         var result = Set(AITopicProvider.allCases.filter { provider in
-            guard let id = bundleIdentifiers[provider], let url = application(id),
-                  files.fileExists(atPath: url.path),
-                  !url.resolvingSymlinksInPath().pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else { return false }
-            return Bundle(url: url)?.bundleIdentifier == id
+            applicationURL(for: provider, application: application) != nil
         })
         // Claude Code, Codex, DeepSeek Harness, and OpenCode may be installed as CLIs without their desktop applications.
         guard !result.contains(.claude) || !result.contains(.codex) || !result.contains(.harness) || !result.contains(.opencode) else { return result }

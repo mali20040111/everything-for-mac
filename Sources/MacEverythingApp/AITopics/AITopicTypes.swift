@@ -57,7 +57,10 @@ public struct AITopic: Equatable {
     public var workbuddyURL: URL? {
         guard provider == .workbuddy,
               id.range(of: "^[A-Za-z0-9_-]{1,256}$", options: .regularExpression) != nil else { return nil }
-        var url = URLComponents(); url.scheme = "workbuddy"; url.host = "chat"; url.path = "/" + id
+        var url = URLComponents()
+        url.scheme = desktopID == "workbuddy-ai" ? "workbuddy-ai" : "workbuddy"
+        url.host = "chat"
+        url.path = "/" + id
         return url.url
     }
     public var antigravityURL: URL? {

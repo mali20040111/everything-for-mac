@@ -42,7 +42,7 @@ FSEvents 监听来源目录，0.15 秒延迟、0.25 秒合并后增量同步；�
 
 ## WorkBuddy
 
-以 WorkBuddy 5.6.2 的本地保存格式为依据：只读 `.workbuddy/workbuddy.db` 的 `sessions`，只收录 `transport=local`、`deleted_at IS NULL`、属于当前账号或旧版空账号的行。`custom_title` 优先于 `title`；`status=archived` 独立控制归档。数据库为会话身份和可见性的权威来源，不从孤立日志恢复已删除话题。保留 assistant/claw 的本地会话类别，不把界面分组误认为删除状态。
+以 WorkBuddy 5.6.2 与 WorkBuddy AI 5.12.5（国际版）的本地保存格式为依据：同时兼容国内版（`com.tencent.workbuddy.mac`、`~/.workbuddy`、`workbuddy://chat/<id>`）与国际版 WorkBuddy AI（`com.workbuddy.workbuddy-ai`、`~/.workbuddy-ai`、`workbuddy-ai://chat/<id>`），并在设置 `WORKBUDDY_CONFIG_DIR` 时优先使用指定目录。只读 `workbuddy.db` 的 `sessions`，只收录 `transport=local`、`deleted_at IS NULL`、属于当前账号或旧版空账号的行。`custom_title` 优先于 `title`；`status=archived` 独立控制归档。数据库为会话身份和可见性的权威来源，不从孤立日志恢复已删除话题。保留 assistant/claw 的本地会话类别，不把界面分组误认为删除状态。
 
 账号范围来自 `storage/skeleton/account-snapshot.json` 的非敏感 UI 缓存：校验 4 KiB 上限、version=1、uid/nickname/type 与有限 savedAt，沿用来源的 30 天有效期。不读取加密认证文件，不猜测数据库中的账号。缺失、损坏、过期或切换账号时撤下原账号索引；独立 `topic_scopes` 记录在读取来源数据库前切换范围，即使新账号数据库暂时不可读也不会保留旧账号正文。该缓存不证明在线登录状态，文件未能删除时仍存在来源缓存自身的限制。
 

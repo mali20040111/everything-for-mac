@@ -18,10 +18,10 @@ final class AITopicInstallationTests: XCTestCase {
         try Data("#!/bin/sh\nexit 1\n".utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
     }
-    private func app(_ url: URL, provider: AITopicProvider) throws {
+    private func app(_ url: URL, provider: AITopicProvider, bundleID: String? = nil) throws {
         let contents = url.appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        let plist = ["CFBundleIdentifier": AITopicInstallation.bundleIdentifiers[provider]!, "CFBundleName": provider.name, "CFBundlePackageType": "APPL"]
+        let plist = ["CFBundleIdentifier": bundleID ?? AITopicInstallation.bundleIdentifiers[provider]!, "CFBundleName": provider.name, "CFBundlePackageType": "APPL"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
     }
     func testDesktopDetectionRejectsStaleRegistrationsAndTrashedApps() throws {
@@ -37,6 +37,18 @@ final class AITopicInstallationTests: XCTestCase {
         try FileManager.default.createDirectory(at: trashed.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: workbuddy, to: trashed)
         XCTAssertTrue(AITopicInstallation.installed(home: root, environment: [:], application: { id in id == AITopicInstallation.bundleIdentifiers[.workbuddy] ? trashed : lookup(id) }, executable: { _ in false }).isEmpty)
+    }
+    func testDesktopDetectionSupportsWorkBuddyAIEdition() throws {
+        let root = try directory(), workbuddyAI = root.appendingPathComponent("WorkBuddy AI.app")
+        let aiBundleID = "com.workbuddy.workbuddy-ai"
+        try app(workbuddyAI, provider: .workbuddy, bundleID: aiBundleID)
+        let lookup: (String) -> URL? = { id in id == aiBundleID ? workbuddyAI : nil }
+        XCTAssertEqual(AITopicInstallation.installed(home: root, environment: [:], application: lookup, executable: { _ in false }), [.workbuddy])
+        XCTAssertEqual(AITopicInstallation.applicationURL(for: .workbuddy, application: lookup), workbuddyAI)
+        let trashed = root.appendingPathComponent(".Trash/WorkBuddy AI.app")
+        try FileManager.default.createDirectory(at: trashed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: workbuddyAI, to: trashed)
+        XCTAssertTrue(AITopicInstallation.installed(home: root, environment: [:], application: { id in id == aiBundleID ? trashed : nil }, executable: { _ in false }).isEmpty)
     }
     func testCLIDetectionFindsUserAndNodeInstallationsWithoutRunningThem() throws {
         let home = try directory(), claude = home.appendingPathComponent(".local/bin/claude")

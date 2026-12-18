@@ -169,6 +169,22 @@ final class M5Tests: XCTestCase {
         let empty = result("missing"); noItems.insert(empty); XCTAssertTrue(lookup(noItems, "missing") === empty)
     }
 
+    func testPathWithSpacesCacheUsesParsedMeaning() throws {
+        let s = store(["alpha beta.txt", "alpha-beta.txt", "alpha.txt", "beta.txt"])
+        let src = [SearchSource(id: "test", displayName: "fixture", isOnline: true, store: s)]
+        let caches = ["test": SearchCache()]
+        let literal = Query.parse("/alpha beta", pathExists: { _ in true })
+        let terms = Query.parse("/alpha beta", pathExists: { _ in false })
+        XCTAssertEqual(literal.raw, terms.raw)
+        let literalHits = try XCTUnwrap(MultiSearcher.search(literal, in: src, caches: caches))
+        let expectedTerms = try XCTUnwrap(MultiSearcher.search(terms, in: src))
+        XCTAssertNotEqual(Set(literalHits.results[0].items), Set(expectedTerms.results[0].items))
+        let termsHits = try XCTUnwrap(MultiSearcher.search(terms, in: src, caches: caches))
+        XCTAssertEqual(termsHits.results[0].items, expectedTerms.results[0].items)
+        XCTAssertTrue(MultiSearcher.search(literal, in: src, caches: caches)?.results[0] === literalHits.results[0])
+        XCTAssertTrue(MultiSearcher.search(terms, in: src, caches: caches)?.results[0] === termsHits.results[0])
+    }
+
     func testT62ConcurrentCacheAccess() {
         let s = store(["readme.md", "alpha", "beta"]), cache = SearchCache()
         let results = ["readme", "alpha", "beta"].map { Searcher.search(Query.parse($0), in: s)! }

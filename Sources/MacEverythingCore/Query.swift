@@ -164,8 +164,8 @@ public struct Query {
         return Query(clauses: clauses, raw: source, diagnostics: diagnostics)
     }
 }
-public struct Clause { public var alternatives: [Atom] }
-public struct Atom {
+public struct Clause: Equatable { public var alternatives: [Atom] }
+public struct Atom: Equatable {
     public var negated: Bool; public var matcher: Matcher
     public var excludesAncestors: Bool = false
 }
@@ -178,7 +178,7 @@ public struct QueryDiagnostic: Equatable {
         self.kind = kind; self.value = value; self.range = range
     }
 }
-public enum Matcher {
+public enum Matcher: Equatable {
     case name(needle: [UInt8], caseSensitive: Bool)
     case path(components: [[UInt8]])
     case glob(pattern: [UInt8], onPath: Bool)

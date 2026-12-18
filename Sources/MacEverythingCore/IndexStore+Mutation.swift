@@ -105,7 +105,7 @@ extension IndexStore {
     }
     internal static func unicodeLowerAltKey(for name: UnsafeBufferPointer<UInt8>, into buffer: inout [UInt8]) -> Bool {
         buffer.removeAll(keepingCapacity: true)
-        buffer.append(contentsOf: String(decoding: name, as: UTF8.self).lowercased().utf8)
+        buffer.append(contentsOf: String(decoding: name, as: UTF8.self).precomposedStringWithCanonicalMapping.lowercased().utf8)
         if buffer.count != name.count { return true }
         for k in name.indices {
             let byte = name[k]

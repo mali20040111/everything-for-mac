@@ -110,6 +110,7 @@ private final class SearchPlan {
     var regexes: [NSRegularExpression] = []
     var drivers: [DriverNeedle]?
     var rootBytes: [UInt8] = []
+    var foldedGlobRoot: [UInt8]?
     var allowedKinds = SearchFilter.allKinds
     var requiredPath: UnsafePointer<UInt8>?
     var filterSpec = SiftFilterSpec()
@@ -644,7 +645,12 @@ public enum Searcher {
                         let built = plan.descendantMask(store: store, components: hot.components!, count: normalized.count)
                         hot.pathMask = built.mask; clauseEmptyMask = built.empty
                     }
-                case .glob(let p, let onPath): hot.tag = .glob; hot.bytes = plan.bytes(p); hot.length = p.count; hot.flag = onPath
+                case .glob(let p, let onPath):
+                    hot.tag = .glob; hot.bytes = plan.bytes(p); hot.length = p.count; hot.flag = onPath
+                    hot.ascii = p.allSatisfy { $0 < 128 }
+                    if onPath && !hot.ascii && plan.foldedGlobRoot == nil {
+                        plan.foldedGlobRoot = Array(store.rootPath.lowercased().utf8)
+                    }
                 case .regex(let r, let onPath):
                     hot.tag = .regex; hot.regexIndex = plan.regexes.count; plan.regexes.append(r); hot.flag = onPath
                     let prefix = r.options.intersection([.caseInsensitive, .anchorsMatchLines]).isEmpty ? literalRegexPrefix(r.pattern) : []
@@ -756,12 +762,12 @@ public enum Searcher {
                 if case .name(let n, let cs) = atom.matcher {
                     needles.append(DriverNeedle(bytes: n, scanAlt: !cs && (pinyin && n.allSatisfy { $0 < 128 } || n.contains { $0 >= 128 }), caseSensitive: cs))
                 } else if case .wholeWord(let n) = atom.matcher {
-                    needles.append(DriverNeedle(bytes: n, scanAlt: false, caseSensitive: false))
+                    needles.append(DriverNeedle(bytes: n, scanAlt: n.contains { $0 >= 128 }, caseSensitive: false))
                 } else if case .wholeName(let n) = atom.matcher {
-                    needles.append(DriverNeedle(bytes: n, scanAlt: false, caseSensitive: false))
+                    needles.append(DriverNeedle(bytes: n, scanAlt: n.contains { $0 >= 128 }, caseSensitive: false))
                 } else if case .glob(let p, let onPath) = atom.matcher, !onPath && clause.alternatives.count == 1 {
                     let part = p.split(whereSeparator: { $0 == 42 || $0 == 63 }).max { $0.count < $1.count }.map(Array.init) ?? []
-                    if !part.isEmpty { needles.append(DriverNeedle(bytes: part, scanAlt: false)) }
+                    if !part.isEmpty { needles.append(DriverNeedle(bytes: part, scanAlt: part.contains { $0 >= 128 })) }
                 } else if case .regex(let r, let onPath) = atom.matcher, !onPath && clause.alternatives.count == 1,
                           r.options.intersection([.caseInsensitive, .anchorsMatchLines]).isEmpty {
                     let prefix = literalRegexPrefix(r.pattern)
@@ -1170,9 +1176,19 @@ public enum Searcher {
         case .path:
             return matchPathHot(atom.components, atom.componentCount, id: id, store: store) ? .hit : .miss
         case .glob:
-            if atom.flag { buildPath(id, store: store, root: plan.rootBytes, into: &scratch.path) }
-            let hit = atom.flag ? scratch.path.withUnsafeBufferPointer { sift_glob_match(atom.bytes, atom.length, $0.baseAddress, $0.count, 0) != 0 } : sift_glob_match(atom.bytes, atom.length, name.baseAddress, name.count, 0) != 0
-            return hit ? .hit : .miss
+            func matches(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+                sift_glob_match(atom.bytes, atom.length, bytes.baseAddress, bytes.count, 0) != 0
+            }
+            if atom.flag {
+                buildPath(id, store: store, root: plan.rootBytes, into: &scratch.path)
+                if scratch.path.withUnsafeBufferPointer(matches) { return .hit }
+                guard !atom.ascii, let root = plan.foldedGlobRoot, scratch.path.contains(where: { $0 >= 128 }) else { return .miss }
+                buildFoldedGlobPath(id, store: store, root: root, into: &scratch.path)
+                return scratch.path.withUnsafeBufferPointer(matches) ? .hit : .miss
+            }
+            if matches(name) { return .hit }
+            guard !atom.ascii, let folded = unicodeNameKey(id, store: store) else { return .miss }
+            return matches(folded) ? .hit : .miss
         case .regex:
             if atom.flag { buildPath(id, store: store, root: plan.rootBytes, into: &scratch.path) }
             if atom.length > 0 {
@@ -1196,14 +1212,46 @@ public enum Searcher {
         case .noExtension:
             let dot = name.lastIndex(of: 46)
             return (dot == nil || dot == 0 || dot == name.count - 1) ? .hit : .miss
-        case .wholeWord:
-            let matched = sift_contains_whole_word(name.baseAddress, name.count, atom.bytes, atom.length, 0) != 0
-            return matched ? AtomMatch(matched: true, baseScore: scoreNeeded ? 700 : 0, needleLength: atom.length) : .miss
-        case .wholeName:
-            let matched = sift_equals(name.baseAddress, name.count, atom.bytes, atom.length, 0) != 0
-            return matched ? AtomMatch(matched: true, baseScore: scoreNeeded ? 1000 : 0, needleLength: atom.length) : .miss
+        case .wholeWord, .wholeName:
+            func matches(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+                if atom.tag == .wholeName { return sift_equals(bytes.baseAddress, bytes.count, atom.bytes, atom.length, 0) != 0 }
+                return sift_contains_whole_word(bytes.baseAddress, bytes.count, atom.bytes, atom.length, 0) != 0
+            }
+            let matched = matches(name) || (!atom.ascii && unicodeNameKey(id, store: store).map(matches) == true)
+            let base = atom.tag == .wholeName ? 1000 : 700
+            return matched ? AtomMatch(matched: true, baseScore: scoreNeeded ? base : 0, needleLength: atom.length) : .miss
         default: return .miss
         }
+    }
+
+    // Index builders emit an optional pair of pinyin keys, then an optional
+    // Unicode-lowercase name. Qualified matchers must never match the aliases.
+    private static func unicodeNameKey(_ id: UInt32, store: IndexStore) -> UnsafeBufferPointer<UInt8>? {
+        let first = lowerBound(store.altOwner, store.altCount, id)
+        guard first < store.altCount, store.altOwner[first] == id else { return nil }
+        let key: Int
+        if first + 1 == store.altCount || store.altOwner[first + 1] != id { key = first }
+        else {
+            guard first + 2 < store.altCount, store.altOwner[first + 2] == id else { return nil }
+            key = first + 2
+        }
+        let start = Int(store.altOff[key])
+        return UnsafeBufferPointer(start: store.altNames.advanced(by: start), count: Int(store.altOff[key + 1]) - start)
+    }
+
+    // Reuse the per-worker path buffer. Only Unicode-bearing components need an
+    // alternative lookup; ordinary ASCII still uses the original C matcher.
+    private static func buildFoldedGlobPath(_ id: UInt32, store: IndexStore, root: [UInt8], into out: inout [UInt8]) {
+        out.removeAll(keepingCapacity: true)
+        var entry = id
+        while entry != 0 {
+            let name = store.nameBytes(entry)
+            let folded = name.contains(where: { $0 >= 128 }) ? unicodeNameKey(entry, store: store) : nil
+            out.append(contentsOf: (folded ?? name).reversed()); out.append(47)
+            entry = store.parent[Int(entry)]
+        }
+        if store.rootPath != "/" || id == 0 { out.append(contentsOf: root.reversed()) }
+        out.reverse()
     }
 
     private static func matchNameHot(_ name: UnsafeBufferPointer<UInt8>, needle: UnsafeBufferPointer<UInt8>, cs: Bool, ascii: Bool, id: UInt32, pinyin: Bool, store: IndexStore, scoreNeeded: Bool) -> (Bool, Int, Int) {

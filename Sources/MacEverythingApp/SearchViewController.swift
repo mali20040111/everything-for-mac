@@ -120,10 +120,11 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
     private(set) var browsingResults = false
     var previewWithSpace: Bool { preferences.object(forKey: "previewWithSpace") as? Bool ?? true }
     private func setBrowsing(_ browsing: Bool) {
-        if browsing,
-           let editor = searchField.input.currentEditor(),
-           editor.selectedRange.length > 0 {
-            editor.selectedRange = NSRange(location: (editor.string as NSString).length, length: 0)
+        if browsing, let editor = searchField.input.currentEditor() {
+            let end = (editor.string as NSString).length
+            if editor.selectedRange.length > 0 || editor.selectedRange.location != end {
+                editor.selectedRange = NSRange(location: end, length: 0)
+            }
         }
         browsingResults = browsing
         footer.spacePreview = (browsing || searchField.text.isEmpty) && previewWithSpace
@@ -298,6 +299,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             guard let self else { return }; self.setBrowsing(false); self.searchField.text = example; self.toggleSyntax(false); self.searchField.focus(); self.updateGhostSuggestion(); self.startSearch()
         }
         searchField.onSelectionChange = { [weak self] in self?.refreshDiagnostics() }
+        searchField.onEditorInteraction = { [weak self] in self?.setBrowsing(false) }
         searchField.onChange = { [weak self] in self?.setBrowsing(false); self?.updateGhostSuggestion(); self?.startSearch() }
         searchField.onClear = { [weak self] in self?.recordCurrentQuery(); self?.searchField.ghostSuffix = nil }
         searchField.onKey = { [weak self] event in self?.handleKey(event) ?? false }
@@ -524,23 +526,36 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             }
         }
     }
+    @discardableResult
+    private func resetFilterToAll() -> Bool {
+        let hadAdditionalFolder = additionalSearchProvider?.activeFolderTitle != nil
+        let filterReset = filters.resetToAll(animated: false)
+        if filterReset || hadAdditionalFolder {
+            refreshAdditionalFilter()
+        }
+        return filterReset || hadAdditionalFolder
+    }
     func panelWillShow() {
+        let filterReset = resetFilterToAll()
         additionalSearchProvider?.visibilityChanged(true)
         setBrowsing(false)
         supplementaryProvider?.userActivity(visible: true, typing: false)
         refreshProgress()
         let currentQuery = Query.parse(searchField.text, store: manager?.store)
+        var currentOptions = filters.options
+        if !snapshot { currentOptions.pinyin = UserDefaults.standard.bool(forKey: "pinyinEnabled") }
         let sources = searchSources
         appSemanticIndex.update(sources: sources)
         if additionalSearchProvider?.isEnabled != true { additionalPending = false }
-        if additionalSearchProvider?.isEnabled != true, let result = results.result, result.isCurrent(sources),
+        if !filterReset, additionalSearchProvider?.isEnabled != true, let result = results.result, result.isCurrent(sources),
            (result.single != nil || result.multiple != nil || sources.isEmpty),
-           result.query.raw == currentQuery.raw, !currentQuery.isTimeDependent,
+           result.matchesSearch(query: currentQuery, options: currentOptions, additionalOnly: filters.additionalSelected),
+           !currentQuery.isTimeDependent,
            Date().timeIntervalSince(result.createdAt) <= 600 {
             if previewPaneVisible { refreshPreviewPane() }
             return
         }
-        startSearch(preserveSelection: true)
+        startSearch(preserveSelection: !filterReset)
     }
     func indexChanged() {
         refreshProgress()
@@ -924,6 +939,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             return false
         case 123 where modifiers.isEmpty:
             if searchField.text.isEmpty && exitAdditionalFolder() { return true }
+            if !searchField.text.isEmpty { setBrowsing(false) }
             return false
         case 51 where modifiers.isEmpty:
             if searchField.text.isEmpty && exitAdditionalFolder() { return true }
@@ -931,7 +947,23 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         case 53:
             handleEscape()
             return true
-        case 51 where command: trashSelected(); return true
+        case 51 where command:
+            // While actively editing search text (not browsing results, or when the
+            // field editor has a selection or mid-string caret), Command+Delete belongs
+            // to native text editing so it never accidentally trashes a file.
+            let responder = view.window?.firstResponder
+            let editingText = (responder as? NSText)?.isEditable == true || (responder as? NSTextField)?.isEditable == true
+            if editingText {
+                let editor = searchField.input.currentEditor()
+                let hasSearchText = !searchField.text.isEmpty
+                let activeEditRange = editor.map {
+                    $0.selectedRange.length > 0 || $0.selectedRange.location < ($0.string as NSString).length
+                } ?? false
+                if activeEditRange || (!browsingResults && hasSearchText) {
+                    return false
+                }
+            }
+            trash(onlineSelectedItems()); return true
         default: break
         }
         guard command else { return false }
@@ -1054,10 +1086,37 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         url.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL.path
     }
-    private func trashSelected() {
-        guard stateView == nil else { return }
-        let online = onlineSelectedItems()
-        guard !online.isEmpty else { return }
+    private struct TrashFileIdentity: Equatable {
+        let device: dev_t, inode: ino_t, generation: UInt32
+        let birthSeconds: Int, birthNanoseconds: Int
+        init?(_ path: String) {
+            var info = stat()
+            // The object recycled is the directory entry, not the destination of a symlink.
+            guard path.withCString({ lstat($0, &info) }) == 0 else { return nil }
+            device = info.st_dev; inode = info.st_ino; generation = info.st_gen
+            birthSeconds = info.st_birthtimespec.tv_sec; birthNanoseconds = info.st_birthtimespec.tv_nsec
+        }
+    }
+
+    private struct TrashMenuTarget {
+        let row: Int, item: ResultItem, file: TrashFileIdentity
+    }
+
+    private func trashFromMenu(_ sender: NSMenuItem) {
+        guard stateView == nil, pendingNewSearch == nil, results.result?.query.raw == searchField.text,
+              let targets = sender.representedObject as? [TrashMenuTarget], !targets.isEmpty else { return }
+        for target in targets {
+            guard let current = results.item(at: target.row), current.source.id == target.item.source.id,
+                  current.source.store === target.item.source.store, current.id == target.item.id,
+                  current.path.utf8.elementsEqual(target.item.path.utf8), isItemOnline(current),
+                  TrashFileIdentity(target.item.path) == target.file else { return }
+        }
+        // Never substitute the live selection for the items the menu was opened on.
+        trash(targets.map(\.item))
+    }
+
+    private func trash(_ online: [ResultItem]) {
+        guard stateView == nil, !online.isEmpty else { return }
         var targets: [(item: ResultItem, url: URL)] = []
         for item in online {
             let url = URL(fileURLWithPath: item.path)
@@ -1150,7 +1209,8 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             }
             return menu
         }
-        let items = results.selectedItems
+        let rows = results.selectedRows.compactMap { row in results.item(at: row).map { (row, $0) } }
+        let items = rows.map(\.1)
         let count = items.count
         let anyOnline = items.contains(where: { $0.source.isOnline })
         let countText = Presentation.countText(count)
@@ -1173,6 +1233,14 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
             let item = NSMenuItem(title: def.title, action: #selector(contextAction(_:)), keyEquivalent: def.key)
             item.keyEquivalentModifierMask = def.modifiers
             item.target = self; item.tag = def.tag; item.isEnabled = def.enabled
+            if def.tag == 7 {
+                let online = rows.filter { isItemOnline($0.1) }
+                let targets = online.compactMap { row, result in
+                    TrashFileIdentity(result.path).map { TrashMenuTarget(row: row, item: result, file: $0) }
+                }
+                item.isEnabled = !targets.isEmpty && targets.count == online.count
+                if item.isEnabled { item.representedObject = targets }
+            }
             menu.addItem(item)
         }
         if count == 1, let folder = items.first, folder.kind == 1 {
@@ -1289,7 +1357,7 @@ final class SearchViewController: NSViewController, NSWindowDelegate, NSMenuDele
         switch item.tag {
         case 0: openSelected(); case 1: revealSelected(); case 2: previewSelected()
         case 3: copyFiles(); case 4: copyPaths(); case 5: copyNames()
-        case 7: trashSelected(); case 8: openSelectedInTerminal(); case 9: openSelectedInEditor()
+        case 7: trashFromMenu(item); case 8: openSelectedInTerminal(); case 9: openSelectedInEditor()
         case 10: togglePreviewPane(); default: break
         }
     }

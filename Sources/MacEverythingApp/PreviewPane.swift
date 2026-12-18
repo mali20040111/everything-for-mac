@@ -399,8 +399,17 @@ final class PreviewPane: FlippedView {
 
         ioQueue.async { [weak self] in
             guard let self, self.isCurrent(token) else { return }
+            if isFolder {
+                guard let preview = Self.folderPreview(url, isCurrent: { self.isCurrent(token) }) else { return }
+                self.deliver(token) { pane in
+                    switch preview {
+                    case .listing(let text): pane.showAttributedText(text)
+                    case .message(let key): pane.showMessage(L10n.text(key))
+                    }
+                }
+                return
+            }
             guard FileManager.default.fileExists(atPath: path) else { self.deliver(token) { $0.showMessage(L10n.text("preview.missing")) }; return }
-            if isFolder { let listing = Self.folderPreview(url); self.deliver(token) { $0.showAttributedText(listing) }; return }
             if Self.imageExtensions.contains(ext), let (image, dims) = Self.loadImage(url) {
                 self.imageCache.setObject(CachedImagePreview(image: image, subtitlePrefix: dims), forKey: cacheKey)
                 self.deliver(token) {
@@ -474,34 +483,81 @@ final class PreviewPane: FlippedView {
         return (img, dims)
     }
 
-    private static func folderPreview(_ url: URL) -> NSAttributedString {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
-        let keySet = Set(keys)
-        let rawChildren = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [])) ?? []
-        let totalCount = rawChildren.count
-        let inspectCap = 1000
-        let entries = rawChildren.prefix(inspectCap).map { child -> (name: String, isDir: Bool, size: Int) in
-            let vals = try? child.resourceValues(forKeys: keySet)
-            return (child.lastPathComponent, vals?.isDirectory == true, vals?.fileSize ?? 0)
-        }.sorted { a, b in a.isDir != b.isDir ? a.isDir : a.name.localizedStandardCompare(b.name) == .orderedAscending }
+    enum FolderPreview {
+        case listing(NSAttributedString)
+        case message(String)
+    }
+
+    /// Read only enough directory entries for a bounded preview. A shallow POSIX
+    /// stream also distinguishes an empty folder from a failed open/read.
+    static func folderPreview(_ url: URL, isCurrent: () -> Bool = { true }) -> FolderPreview? {
+        let inspectCap = 1000, limit = 80
+        guard isCurrent() else { return nil }
+        func failure(_ code: Int32) -> FolderPreview {
+            switch code {
+            case ENOENT, ENOTDIR: return .message("preview.missing")
+            case EACCES, EPERM: return .message("preview.folderPermissionDenied")
+            default: return .message("preview.folderUnreadable")
+            }
+        }
+        var openError: Int32 = EINVAL
+        let directory = url.withUnsafeFileSystemRepresentation { path in
+            path.flatMap { name in
+                let opened = opendir(name)
+                if opened == nil { openError = errno }
+                return opened
+            }
+        }
+        guard let dir = directory else { return failure(openError) }
+        defer { closedir(dir) }
+        let dirFD = dirfd(dir)
+        var entries: [(name: String, isDir: Bool)] = []
+        var truncated = false
+        while true {
+            if entries.count.isMultiple(of: 64), !isCurrent() { return nil }
+            errno = 0
+            guard let entry = readdir(dir) else {
+                if errno != 0 { return failure(errno) }
+                break
+            }
+            let type = Int32(entry.pointee.d_type)
+            let needsStat = type == DT_UNKNOWN || type == DT_LNK
+            var isDir = type == DT_DIR
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) { bytes -> String in
+                let ptr = bytes.bindMemory(to: CChar.self).baseAddress!
+                let decoded = FileManager.default.string(withFileSystemRepresentation: ptr, length: Int(entry.pointee.d_namlen))
+                if needsStat && decoded != "." && decoded != ".." && entries.count < inspectCap {
+                    var info = stat()
+                    isDir = dirFD >= 0 && fstatat(dirFD, ptr, &info, 0) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+                }
+                return decoded
+            }
+            guard name != ".", name != ".." else { continue }
+            guard entries.count < inspectCap else { truncated = true; break }
+            entries.append((name, isDir))
+        }
+        guard isCurrent() else { return nil }
+        entries.sort { a, b in a.isDir != b.isDir ? a.isDir : a.name.localizedStandardCompare(b.name) == .orderedAscending }
         let result = NSMutableAttributedString()
         let headerFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
         let bodyFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        result.append(NSAttributedString(string: L10n.text("preview.folderItems", Presentation.countText(totalCount)) + "\n\n",
-                                         attributes: [.font: headerFont, .foregroundColor: NSColor.secondaryLabelColor]))
-        let limit = 80
+        let header = L10n.text(truncated ? "preview.folderOverLimit" : "preview.folderItems", Presentation.countText(entries.count))
+        result.append(NSAttributedString(string: header + "\n\n", attributes: [.font: headerFont, .foregroundColor: NSColor.secondaryLabelColor]))
         for child in entries.prefix(limit) {
+            guard isCurrent() else { return nil }
             result.append(NSAttributedString(string: (child.isDir ? "▸ " : "  ") + child.name, attributes: [.font: bodyFont, .foregroundColor: NSColor.labelColor]))
-            if !child.isDir {
-                result.append(NSAttributedString(string: "  (\(Presentation.sizeText(UInt64(max(0, child.size)))))", attributes: [.font: bodyFont, .foregroundColor: NSColor.tertiaryLabelColor]))
+            if !child.isDir,
+               let size = try? url.appendingPathComponent(child.name, isDirectory: false).resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                result.append(NSAttributedString(string: "  (\(Presentation.sizeText(UInt64(max(0, size)))))", attributes: [.font: bodyFont, .foregroundColor: NSColor.tertiaryLabelColor]))
             }
             result.append(NSAttributedString(string: "\n", attributes: [.font: bodyFont]))
         }
-        if totalCount > limit {
-            result.append(NSAttributedString(string: "\n" + L10n.text("preview.moreItems", Presentation.countText(totalCount - limit)),
-                                             attributes: [.font: headerFont, .foregroundColor: NSColor.tertiaryLabelColor]))
+        if entries.count > limit {
+            let footer = truncated ? L10n.text("preview.folderSubset", Presentation.countText(limit)) :
+                L10n.text("preview.moreItems", Presentation.countText(entries.count - limit))
+            result.append(NSAttributedString(string: "\n" + footer, attributes: [.font: headerFont, .foregroundColor: NSColor.tertiaryLabelColor]))
         }
-        return result
+        return .listing(result)
     }
 
     private static func archivePreview(_ url: URL, ext: String, lowerName: String) -> String? {

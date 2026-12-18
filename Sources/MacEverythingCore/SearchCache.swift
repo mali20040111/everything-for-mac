@@ -57,8 +57,10 @@ public final class SearchCache {
     }
 
     private func matches(_ result: SearchResult, query: Query, options: SearchOptions, store: IndexStore) -> Bool {
+        // A pasted path with spaces may parse as one path or as several terms.
+        // Equal text alone is not sufficient to reuse its hits or diagnostics.
         result.store === store && result.storeVersion == store.version && result.query.raw == query.raw &&
-        result.options == options
+        result.options == options && result.query.clauses == query.clauses && result.query.diagnostics == query.diagnostics
     }
 
     private func discardStale(store: IndexStore) {

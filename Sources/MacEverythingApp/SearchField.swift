@@ -139,8 +139,13 @@ enum QuerySyntaxHighlighter {
 final class SearchEditor: NSTextView {
     var handleKey: ((NSEvent) -> Bool)?
     var onLayoutOrTextChange: (() -> Void)?
+    var onPointerInteraction: (() -> Void)?
     private var isHighlighting = false
 
+    override func mouseDown(with event: NSEvent) {
+        onPointerInteraction?()
+        super.mouseDown(with: event)
+    }
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText(), handleKey?(event) == true { return }
         super.keyDown(with: event)
@@ -186,10 +191,13 @@ private final class GhostOverlayView: NSView {
     var textBaselineY: CGFloat = 0 { didSet { if abs(textBaselineY - oldValue) > 0.25 { needsDisplay = true } } }
     var font: NSFont = .systemFont(ofSize: 21) { didSet { if font != oldValue { needsDisplay = true } } }
 
+    private var availableWidth: CGFloat { bounds.width - textOriginX - 4 }
+    var drawableSuffix: String? {
+        !suffix.isEmpty && !isHidden && availableWidth > 14 ? suffix : nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard !suffix.isEmpty else { return }
-        let availableWidth = bounds.width - textOriginX - 4
-        guard availableWidth > 14 else { return }
+        guard let suffix = drawableSuffix else { return }
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
@@ -236,6 +244,7 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
     private var selectionObserver: NSObjectProtocol?
     private var clearVisible = false, progressVisible = false
     var onSelectionChange: (() -> Void)?
+    var onEditorInteraction: (() -> Void)?
     var onChange: (() -> Void)?
     var onClear: (() -> Void)?
     var onRecent: (() -> Void)?
@@ -266,11 +275,11 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         input.isBordered = false; input.drawsBackground = false; input.focusRingType = .none
         input.cell?.isScrollable = true; input.cell?.usesSingleLineMode = true
         input.lineBreakMode = .byClipping
-        input.placeholderAttributedString = NSAttributedString(string: placeholder ?? L10n.text("placeholder"), attributes: [.font: input.font!, .foregroundColor: NSColor.placeholderTextColor])
         input.delegate = self
         editor.isFieldEditor = true
         editor.allowsUndo = true
         editor.onLayoutOrTextChange = { [weak self] in self?.updateGhostOverlay() }
+        editor.onPointerInteraction = { [weak self] in self?.onEditorInteraction?() }
         selectionObserver = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: editor, queue: .main) { [weak self] _ in
             self?.updateGhostOverlay()
             self?.onSelectionChange?()
@@ -279,13 +288,14 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         ghostOverlay.font = input.font!
         recent.isBordered = false; recent.image = Theme.symbol("clock", size: 15, weight: .regular)
         recent.contentTintColor = .tertiaryLabelColor; recent.target = self; recent.action = #selector(showRecent)
-        recent.isHidden = true; recent.toolTip = L10n.text("search.recentQueries")
-        recent.setAccessibilityLabel(L10n.text("search.recentQueries"))
+        recent.isHidden = true
         clear.isBordered = false; clear.image = Theme.symbol("xmark.circle.fill", size: 15, weight: .regular)
         clear.contentTintColor = .tertiaryLabelColor; clear.target = self; clear.action = #selector(clearText)
         progress.style = .spinning; progress.controlSize = .small; progress.isDisplayedWhenStopped = false
         [clear, progress].forEach { $0.wantsLayer = true; $0.alphaValue = 0 }
         [glass, input, ghostOverlay, recent, clear, progress].forEach(addSubview)
+        clear.setAccessibilityElement(false)
+        localize()
         updateAccessory()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -293,6 +303,9 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         input.placeholderAttributedString = NSAttributedString(string: placeholder ?? L10n.text("placeholder"), attributes: [.font: input.font!, .foregroundColor: NSColor.placeholderTextColor])
         recent.toolTip = L10n.text("search.recentQueries")
         recent.setAccessibilityLabel(L10n.text("search.recentQueries"))
+        let clearLabel = L10n.text("search.clearText")
+        clear.toolTip = clearLabel
+        clear.setAccessibilityLabel(clearLabel)
     }
     override func layout() {
         super.layout()
@@ -360,7 +373,12 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
         updateGhostOverlay()
     }
     func acceptGhostSuggestion() -> Bool {
-        guard let suffix = ghostSuffix, !suffix.isEmpty else { return false }
+        guard input.currentEditor() === editor, !editor.hasMarkedText(),
+              ghostSuffix?.isEmpty == false else { return false }
+        // The caret or layout may have moved since completion was computed.
+        // Only consume a suffix the overlay can actually show at this insertion point.
+        updateGhostOverlay()
+        guard let suffix = ghostOverlay.drawableSuffix else { return false }
         let updated = text + suffix
         ghostSuffix = nil
         text = updated
@@ -395,7 +413,11 @@ final class SearchField: FlippedView, NSTextFieldDelegate {
     }
     private func updateAccessory() {
         let showClear = !indexing && !text.isEmpty
-        if clearVisible != showClear { clearVisible = showClear; accessory(clear, visible: showClear) }
+        if clearVisible != showClear {
+            clearVisible = showClear
+            clear.setAccessibilityElement(showClear)
+            accessory(clear, visible: showClear)
+        }
         clear.isEnabled = showClear
         if progressVisible != indexing {
             progressVisible = indexing

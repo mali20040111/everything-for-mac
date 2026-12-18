@@ -20,6 +20,7 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         NSColor.controlAccentColor.withAlphaComponent(Theme.dark(view) ? 0.26 : 0.15)
     }
     private var laidOut = false
+    private var suppressCapsuleAnimation = false
     private(set) var additionalSelected = false
     var additionalTitle: String? {
         didSet {
@@ -75,7 +76,7 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         else { symbolName = options.ascending ? "arrow.up" : "arrow.down" }
         sortButton.trailingSymbol = Theme.symbol(symbolName, size: 10, weight: .medium)
         sortButton.title = sortTitle; sortButton.needsDisplay = true
-        if laidOut { moveCapsule(animated: window?.isVisible == true) }
+        if laidOut { moveCapsule(animated: !suppressCapsuleAnimation && window?.isVisible == true) }
         if changedSort || sortButton.frame.isEmpty { needsLayout = true }
     }
     override func layout() {
@@ -104,6 +105,16 @@ final class FilterBar: FlippedView, NSMenuDelegate {
         additionalSelected = index == Self.names.count
         options.filter = additionalSelected ? .all : Self.categories[index].filter
         if notify { onChange?() }
+    }
+    @discardableResult
+    func resetToAll(animated: Bool = false) -> Bool {
+        guard additionalSelected || options.filter != .all else { return false }
+        let previous = suppressCapsuleAnimation
+        suppressCapsuleAnimation = !animated
+        defer { suppressCapsuleAnimation = previous }
+        additionalSelected = false
+        options.filter = .all
+        return true
     }
     func selectShortcut(_ key: String) {
         if let index = Self.categories.firstIndex(where: { $0.shortcut == key }) { select(index) }

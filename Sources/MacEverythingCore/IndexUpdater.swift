@@ -242,12 +242,7 @@ public final class IndexUpdater {
             let path = String(decoding: disk[request.change].bytes.prefix(request.end), as: UTF8.self)
             roots[path] = (roots[path] ?? false) || request.reconcile
         }
-        var outer: [(String, Bool)] = []
-        for path in roots.keys.sorted() {
-            if let i = outer.firstIndex(where: { path == $0.0 || path.hasPrefix($0.0 == "/" ? "/" : $0.0 + "/") }) {
-                outer[i].1 = outer[i].1 || roots[path]!
-            } else { outer.append((path, roots[path]!)) }
-        }
+        let outer = Self.coalescedScanRoots(roots)
         guard !isCancelled else { return summary }
         onPhase3?()
         let prepared = outer.compactMap { path, reconcile -> (root: [UInt8], isRoot: Bool, parentEnd: Int, reconcile: Bool, tree: Subtree)? in
@@ -362,6 +357,26 @@ public final class IndexUpdater {
         summary.elapsedMs = (CFAbsoluteTimeGetCurrent()-start)*1000
         return summary
     }
+    // Include a separator in the byte-sort key so every descendant is contiguous
+    // with its parent, even with siblings like "dir-old" sorting before "dir/leaf".
+    // The keys are normalized absolute paths from the event batch, never user text.
+    internal static func coalescedScanRoots(_ roots: [String: Bool]) -> [(String, Bool)] {
+        if roots.count < 2 { return roots.map { ($0.key, $0.value) } }
+        let paths = roots.map { (path: $0.key, prefix: $0.key == "/" ? "/" : $0.key + "/", reconcile: $0.value) }
+            .sorted { $0.prefix.utf8.lexicographicallyPrecedes($1.prefix.utf8) }
+        var result: [(String, Bool)] = []
+        var lastPrefix: String?
+        for item in paths {
+            if let lastPrefix, item.prefix.utf8.starts(with: lastPrefix.utf8) {
+                if item.reconcile { result[result.count - 1].1 = true }
+            } else {
+                result.append((item.path, item.reconcile))
+                lastPrefix = item.prefix
+            }
+        }
+        return result
+    }
+
     private func readSubtree(_ root: String) -> Subtree? {
         guard !isCancelled else { return nil }
         var path = Array(root.utf8)

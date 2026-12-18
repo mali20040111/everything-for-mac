@@ -143,6 +143,42 @@ size_t sift_filter_entries(uint32_t e0,uint32_t e1,const uint8_t *flags,
 static inline int is_ascii_word_char(uint8_t c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
+static inline int is_unicode_word_codepoint(uint32_t cp) {
+    if (cp < 0x80) return is_ascii_word_char((uint8_t)cp);
+    if (cp >= 0x00C0 && cp <= 0x024F) return cp != 0x00D7 && cp != 0x00F7;
+    if (cp >= 0x0300 && cp <= 0x03FF) return 1;
+    if (cp >= 0x0400 && cp <= 0x052F) return 1;
+    if (cp >= 0x1E00 && cp <= 0x1EFF) return 1;
+    return 0;
+}
+static inline uint32_t decode_utf8_at(const uint8_t *s, size_t len, size_t pos) {
+    uint8_t b0 = s[pos];
+    if (b0 < 0x80) return b0;
+    if ((b0 & 0xE0) == 0xC0 && pos + 1 < len && (s[pos + 1] & 0xC0) == 0x80) {
+        return ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(s[pos + 1] & 0x3F);
+    }
+    if ((b0 & 0xF0) == 0xE0 && pos + 2 < len && (s[pos + 1] & 0xC0) == 0x80 && (s[pos + 2] & 0xC0) == 0x80) {
+        return ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(s[pos + 1] & 0x3F) << 6) | (uint32_t)(s[pos + 2] & 0x3F);
+    }
+    if ((b0 & 0xF8) == 0xF0 && pos + 3 < len && (s[pos + 1] & 0xC0) == 0x80 && (s[pos + 2] & 0xC0) == 0x80 && (s[pos + 3] & 0xC0) == 0x80) {
+        return ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(s[pos + 1] & 0x3F) << 12) | ((uint32_t)(s[pos + 2] & 0x3F) << 6) | (uint32_t)(s[pos + 3] & 0x3F);
+    }
+    return 0xFFFD;
+}
+static inline int is_word_before(const uint8_t *s, size_t pos) {
+    if (pos == 0) return 0;
+    uint8_t prev = s[pos - 1];
+    if (prev < 0x80) return is_ascii_word_char(prev);
+    size_t start = pos - 1;
+    size_t back = 0;
+    while (start > 0 && back < 3 && (s[start] & 0xC0) == 0x80) { start--; back++; }
+    return is_unicode_word_codepoint(decode_utf8_at(s, pos, start));
+}
+static inline int is_word_at(const uint8_t *s, size_t len, size_t pos) {
+    if (pos >= len) return 0;
+    if (s[pos] < 0x80) return is_ascii_word_char(s[pos]);
+    return is_unicode_word_codepoint(decode_utf8_at(s, len, pos));
+}
 int sift_contains(const uint8_t *s,size_t len,const uint8_t *p,size_t plen,int cs) { return sift_find(s,len,0,p,plen,cs)>=0; }
 int sift_contains_whole_word(const uint8_t *s, size_t len, const uint8_t *needle, size_t nlen, int cs) {
     if (!nlen || nlen > len) return 0;
@@ -151,8 +187,8 @@ int sift_contains_whole_word(const uint8_t *s, size_t len, const uint8_t *needle
         long found = sift_find(s, len, pos, needle, nlen, cs);
         if (found < 0) return 0;
         size_t p = (size_t)found;
-        int left_ok = (p == 0) || !is_ascii_word_char(s[p - 1]);
-        int right_ok = (p + nlen == len) || !is_ascii_word_char(s[p + nlen]);
+        int left_ok = !is_word_before(s, p);
+        int right_ok = !is_word_at(s, len, p + nlen);
         if (left_ok && right_ok) return 1;
         pos = p + 1;
     }

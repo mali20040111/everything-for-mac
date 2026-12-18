@@ -320,4 +320,80 @@ final class AdditionalSearchTests: XCTestCase {
         provider.onStatusChange?()
         XCTAssertTrue(eventually { !controller.footer.warning && controller.results.result?.count == 2 })
     }
+    func testPanelWillShowResetsFileCategoryFilterToAllAndPreservesSort() throws {
+        _ = NSApplication.shared
+        let names = ["", "shared.app", "shared.pdf", "shared.swift"]
+        var b = ScanBuffer()
+        b.ids = [0, 1, 2, 3]; b.parents = [0, 0, 0, 0]; b.sizes = [0, 100, 100, 100]
+        b.mtimes = [0, 10, 20, 30]; b.flags = [1, 129, 128, 128]; b.depths = [0, 1, 1, 1]; b.kinds = [1, 2, 3, 7]
+        b.nameLens = names.map { UInt32($0.utf8.count) }; b.nameBytes = Array(names.joined().utf8)
+        let store = IndexStore(scan: ScanOutput(buffers: [b], count: 4, homeIndex: .max, elapsed: 0, finishedAt: 0), config: IndexConfig(rootPath: "/generated"))
+        let mixedSource = SearchSource(id: "mixed", displayName: "", isOnline: true, store: store)
+
+        let panel = SearchPanel(snapshot: true), controller = panel.searchController
+        defer { controller.panelDidHide(); panel.orderOut(nil); panel.close() }
+        _ = controller.view
+        controller.additionalSources = { [mixedSource] }
+        controller.searchField.text = "shared"
+        controller.filters.options.sort = .name
+        controller.filters.options.ascending = true
+        controller.filters.selectShortcut("3") // Applications
+        XCTAssertEqual(controller.filters.options.filter, .kind(2))
+        XCTAssertTrue(eventually { controller.results.result?.count == 1 })
+
+        panel.makeKeyAndOrderFront(nil)
+        controller.view.layoutSubtreeIfNeeded()
+        controller.panelWillShow()
+
+        XCTAssertEqual(controller.filters.options.filter, .all)
+        XCTAssertFalse(controller.filters.additionalSelected)
+        XCTAssertEqual(controller.filters.options.sort, .name)
+        XCTAssertTrue(controller.filters.options.ascending)
+        let plate = try XCTUnwrap(controller.filters.subviews.compactMap { $0 as? TintPlate }.first)
+        XCTAssertNil(plate.layer?.animation(forKey: "position"))
+        XCTAssertTrue(eventually { controller.results.result?.count == 3 })
+    }
+    func testPanelWillShowResetsAdditionalTabAndNestedFolderToAll() throws {
+        _ = NSApplication.shared
+        final class FolderProvider: AdditionalSearchProvider {
+            var isEnabled = true
+            let title = "AI Topics"
+            var placeholder: String? { activeFolderTitle == nil ? "Search AI Topics..." : "Search inside folder..." }
+            var activeFolderTitle: String?
+            var onChange: (() -> Void)?
+            func enterFolder(_ scope: String) -> Bool { activeFolderTitle = scope; return true }
+            func exitFolder() -> Bool {
+                guard activeFolderTitle != nil else { return false }
+                activeFolderTitle = nil
+                return true
+            }
+            func prepareSearch(_ query: Query, isCancelled: @escaping () -> Bool) -> () throws -> [AdditionalSearchItem] {
+                return {
+                    [AdditionalSearchItem(id: "topic-1", title: "shared topic", detail: query.raw, location: "Claude", modified: Date(timeIntervalSince1970: 1), icon: NSImage(), actions: [])]
+                }
+            }
+            func visibilityChanged(_ visible: Bool) { }
+        }
+        let panel = SearchPanel(snapshot: true), controller = panel.searchController
+        let provider = FolderProvider(), fileSource = source()
+        defer { controller.panelDidHide(); panel.orderOut(nil); panel.close() }
+        _ = controller.view
+        controller.additionalSources = { [fileSource] }
+        controller.additionalSearchProvider = provider
+        controller.searchField.text = "shared"
+        controller.filters.select(FilterBar.names.count)
+        XCTAssertTrue(provider.enterFolder("oil-find"))
+        XCTAssertTrue(controller.filters.additionalSelected)
+        XCTAssertEqual(provider.activeFolderTitle, "oil-find")
+        XCTAssertTrue(eventually { controller.results.result?.count == 1 && controller.results.result?.hasAdditional == true })
+
+        panel.makeKeyAndOrderFront(nil)
+        controller.panelWillShow()
+
+        XCTAssertFalse(controller.filters.additionalSelected)
+        XCTAssertEqual(controller.filters.options.filter, .all)
+        XCTAssertNil(provider.activeFolderTitle)
+        XCTAssertNil(controller.searchField.placeholder)
+        XCTAssertTrue(eventually { controller.results.result?.count == 2 && controller.results.result?.hasAdditional == true })
+    }
 }
